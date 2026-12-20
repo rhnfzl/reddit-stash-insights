@@ -94,6 +94,15 @@ def _display_sources(sources: list[dict]) -> None:
             preview = src.get("text", "")[:200].replace("\n", " ")
             st.markdown(f"**[{i}]** r/{sub} -- `{source_reference(src)}`")
             st.caption(preview)
+            for quote in src.get("supporting_quotes", []):
+                st.text(quote)
+
+
+def _display_answer_details(status: str, limitations: list[str]) -> None:
+    if status != "answered":
+        st.caption(f"Answer status: {status}")
+    for limitation in limitations:
+        st.caption(limitation)
 
 
 # ---------------------------------------------------------------------------
@@ -111,12 +120,14 @@ with st.sidebar:
         index=_PROVIDERS.index(settings.llm_provider) if settings.llm_provider in _PROVIDERS else 0,
     )
     model = st.text_input("Model", value=settings.llm_model)
-    context_docs = st.slider("Context documents", min_value=1, max_value=20, value=settings.chat_context_docs)
+    context_docs = st.slider("Context passages", min_value=1, max_value=20, value=settings.chat_context_docs)
     search_mode = st.selectbox(
         "Search mode",
         _SEARCH_MODES,
         index=_SEARCH_MODES.index(settings.chat_search_mode) if settings.chat_search_mode in _SEARCH_MODES else 0,
     )
+    if search_mode == "keyword":
+        st.caption("Keyword search uses the existing index without loading an embedding model. Chat still needs a model.")
 
     # Provider status indicator
     if st.session_state.get("provider_note"):
@@ -150,11 +161,13 @@ st.title("Reddit Stash Chat")
 
 # Welcome message when no conversation yet.
 if not st.session_state.messages:
-    st.caption("Ask questions about your Reddit archive. Your indexed content is searchable via RAG.")
+    st.caption("Ask about your saved posts. Answers wait for source checks; unclear questions can need more detail.")
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
+        if msg["role"] == "assistant":
+            _display_answer_details(msg.get("status", "answered"), msg.get("limitations", []))
         if msg["role"] == "assistant" and msg.get("sources"):
             _display_sources(msg["sources"])
 
@@ -180,8 +193,13 @@ if prompt := st.chat_input("Ask about your Reddit archive..."):
             )
             token_iter, sources = engine.chat_stream(prompt, limit=context_docs)
             answer = st.write_stream(token_iter)
+            response = engine.last_response
+            if response is not None:
+                _display_answer_details(response.status, response.limitations)
             _display_sources(sources)
-            st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources})
+            st.session_state.messages.append({"role": "assistant", "content": answer, "sources": sources,
+                                             "status": response.status if response else "invalid",
+                                             "limitations": response.limitations if response else []})
 
         except ConnectionError as exc:
             st.error(str(exc))

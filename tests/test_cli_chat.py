@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner
 
+from rsi.chat.engine import ChatResponse
+
 try:
     import lancedb  # noqa: F401
     HAS_SEARCH_DEPS = True
@@ -69,11 +71,28 @@ class TestChatCommandSingleTurn(unittest.TestCase):
     """Test `rsi chat "question"` single-turn mode."""
 
     @patch("rsi.cli._build_chat_engine")
+    def test_partial_answer_shows_limits_and_exact_supporting_quote(self, build):
+        from rsi.cli import app
+
+        engine = MagicMock()
+        engine.chat.return_value = ChatResponse("Supported part [1]", [{
+            "text": "first paragraph", "supporting_quotes": ["A later fact.", "safe\x1b[31m"],
+            "file_path": "saved.md",
+        }], "partial", ["No evidence for the second part."])
+        build.return_value = engine
+        result = CliRunner().invoke(app, ["chat", "two questions", "--no-stream"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        for text in ("Answer status: partial", "No evidence for the second part.", "Evidence: A later fact."):
+            self.assertIn(text, result.output)
+        self.assertNotIn("\x1b", result.output)
+
+    @patch("rsi.cli._build_chat_engine")
     def test_single_turn_prints_answer_and_sources(self, mock_build):
         from rsi.cli import app
 
         mock_engine = MagicMock()
-        mock_engine.chat.return_value = MagicMock(
+        mock_engine.last_response = None
+        mock_engine.chat.return_value = ChatResponse(
             answer="The answer is 42.",
             sources=[
                 {"subreddit": "Python", "text": "some context", "file_path": "/test.md",
@@ -98,6 +117,7 @@ class TestChatCommandSingleTurn(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_engine.chat_stream.return_value = (
             iter(["The ", "answer ", "is ", "42."]),
             [{"subreddit": "Python", "text": "ctx", "file_path": "/t.md"}],
@@ -115,7 +135,8 @@ class TestChatCommandSingleTurn(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
-        mock_engine.chat.return_value = MagicMock(
+        mock_engine.last_response = None
+        mock_engine.chat.return_value = ChatResponse(
             answer="I don't have relevant information.",
             sources=[],
         )
@@ -132,7 +153,8 @@ class TestChatCommandSingleTurn(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
-        mock_engine.chat.return_value = MagicMock(answer="ok", sources=[])
+        mock_engine.last_response = None
+        mock_engine.chat.return_value = ChatResponse(answer="ok", sources=[])
         mock_build.return_value = mock_engine
 
         runner = CliRunner()
@@ -148,7 +170,8 @@ class TestChatCommandSingleTurn(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
-        mock_engine.chat.return_value = MagicMock(answer="ok", sources=[])
+        mock_engine.last_response = None
+        mock_engine.chat.return_value = ChatResponse(answer="ok", sources=[])
         mock_build.return_value = mock_engine
 
         runner = CliRunner()
@@ -172,6 +195,7 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_build.return_value = mock_engine
 
         runner = CliRunner()
@@ -183,6 +207,7 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_build.return_value = mock_engine
 
         runner = CliRunner()
@@ -197,6 +222,7 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_build.return_value = mock_engine
 
         runner = CliRunner()
@@ -210,6 +236,7 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_engine.history = MagicMock()
         mock_engine.history.last_sources.return_value = []
         mock_build.return_value = mock_engine
@@ -224,6 +251,7 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_engine.history = MagicMock()
         mock_engine.history.last_sources.return_value = [
             {"subreddit": "Python", "text": "context text", "file_path": "/a.md"},
@@ -240,7 +268,8 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
-        mock_engine.chat.return_value = MagicMock(
+        mock_engine.last_response = None
+        mock_engine.chat.return_value = ChatResponse(
             answer="Paris is the capital.",
             sources=[{"subreddit": "france", "text": "Paris", "file_path": "/f.md"}],
         )
@@ -259,6 +288,7 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_build.return_value = mock_engine
 
         runner = CliRunner()
@@ -272,6 +302,7 @@ class TestChatCommandREPL(unittest.TestCase):
         from rsi.cli import app
 
         mock_engine = MagicMock()
+        mock_engine.last_response = None
         mock_build.return_value = mock_engine
 
         runner = CliRunner()

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib
+import copy
+import json
 import os
 import sys
 import types
@@ -49,7 +51,7 @@ class TestLLMProviderProtocol(unittest.TestCase):
             def count_tokens(self, messages: list[ChatMessage]) -> int:
                 return sum(len(message.content.encode()) for message in messages)
 
-            def generate(self, messages: list[ChatMessage]) -> str:
+            def generate(self, messages: list[ChatMessage], *, response_schema: dict | None = None) -> str:
                 return "response"
 
             def stream(self, messages: list[ChatMessage]) -> Iterator[str]:
@@ -66,6 +68,147 @@ class TestLLMProviderProtocol(unittest.TestCase):
 
         obj = NotAProvider()
         self.assertNotIsInstance(obj, LLMProvider)
+
+
+class TestNativeDraftGrammar(unittest.TestCase):
+    def test_claim_grammar_copies_evidence_before_forming_claim_text(self):
+        try:
+            from llama_cpp import LlamaGrammar
+        except ImportError:
+            self.skipTest("Optional llama-cpp-python is not installed")
+        from rsi.chat.schemas import DRAFT_SCHEMA
+
+        grammar = LlamaGrammar.from_json_schema(json.dumps(DRAFT_SCHEMA), verbose=False)
+        self.assertIn(
+            'claims-item ::= "{" space claims-item-evidence-kv "," space claims-item-text-kv "}" space',
+            grammar._grammar,
+        )
+
+
+class TestStructuredOutput(unittest.TestCase):
+    def setUp(self):
+        from rsi.chat.providers.llama_cpp_provider import LlamaCppProvider
+        from rsi.chat.providers.ollama_provider import OllamaProvider
+        from rsi.chat.providers.openai_provider import OpenAIProvider
+        from rsi.chat.schemas import DRAFT_SCHEMA
+
+        self.schema = DRAFT_SCHEMA
+        self.valid = json.dumps({"status": "answered", "claims": [{"text": "A claim", "evidence": [
+            {"source": 1, "quote": "A quote"}]}], "question": None})
+        self.grammar = MagicMock()
+        native_module = types.ModuleType("llama_cpp")
+        native_module.LlamaGrammar = self.grammar  # type: ignore[attr-defined]
+        native_patch = patch.dict(sys.modules, {"llama_cpp": native_module})
+        native_patch.start()
+        self.addCleanup(native_patch.stop)
+        self.providers = []
+        for cls in (LlamaCppProvider, OllamaProvider, OpenAIProvider):
+            provider = cls.__new__(cls)
+            provider._max_tokens = 512
+            provider._temperature = 0.3
+            provider._model = "model"
+            if cls is LlamaCppProvider:
+                provider._llm = MagicMock()
+                call = provider._llm.create_chat_completion
+                call.return_value = {"choices": [{"message": {"content": self.valid}}]}
+            elif cls is OllamaProvider:
+                provider._base_url = "http://localhost:11434"
+                provider._context_window = 4096
+                provider._requests = MagicMock()
+                call = provider._requests.post
+                call.return_value.json.return_value = {"message": {"content": self.valid}}
+            else:
+                provider._client = MagicMock()
+                call = provider._client.chat.completions.create
+                call.return_value.choices[0].message.content = self.valid
+            self.providers.append((provider, call))
+
+    def _reply(self, provider, call, content):
+        if hasattr(provider, "_llm"):
+            call.return_value = {"choices": [{"message": {"content": content}}]}
+        elif hasattr(provider, "_requests"):
+            call.return_value.json.return_value = {"message": {"content": content}}
+        else:
+            call.return_value.choices[0].message.content = content
+
+    def test_exact_schema_forwarding_and_raw_generation_unchanged(self):
+        for provider, call in self.providers:
+            with self.subTest(provider=type(provider).__name__):
+                self.assertEqual(provider.generate([], response_schema=self.schema), self.valid)
+                kwargs = call.call_args.kwargs
+                if hasattr(provider, "_llm"):
+                    self.grammar.from_json_schema.assert_called_once_with(json.dumps(self.schema), verbose=False)
+                    self.assertIs(kwargs["grammar"], self.grammar.from_json_schema.return_value)
+                    self.assertNotIn("response_format", kwargs)
+                elif hasattr(provider, "_requests"):
+                    self.assertEqual(kwargs["json"]["format"], self.schema)
+                else:
+                    self.assertEqual(kwargs["response_format"], {"type": "json_schema", "json_schema": {
+                        "name": "rsi_response", "strict": True, "schema": self.schema}})
+                self._reply(provider, call, "Plain text still works")
+                self.assertEqual(provider.generate([]), "Plain text still works")
+                kwargs = call.call_args.kwargs
+                self.assertNotIn("grammar", kwargs)
+                self.assertNotIn("response_format", kwargs)
+                self.assertNotIn("format", kwargs.get("json", {}))
+
+    def test_invalid_outputs_fail_even_when_server_ignores_schema(self):
+        from rsi.chat.providers.base import StructuredOutputError
+
+        missing = json.loads(self.valid)
+        missing.pop("question")
+        extra = json.loads(self.valid)
+        extra["claims"][0]["evidence"][0]["extra"] = True
+        wrong = json.loads(self.valid)
+        wrong["claims"][0]["evidence"][0]["source"] = True
+        bad_enum = json.loads(self.valid)
+        bad_enum["status"] = "unknown"
+        for provider, call in self.providers:
+            for raw in ("plain text", None, "[]", json.dumps(missing), json.dumps(extra), json.dumps(wrong),
+                        json.dumps(bad_enum), self.valid.replace('"question": null', '"question": NaN'),
+                        self.valid.replace('"question": null', '"question": null, "question": null')):
+                with self.subTest(provider=type(provider).__name__, raw=raw):
+                    self._reply(provider, call, raw)
+                    with self.assertRaises(StructuredOutputError):
+                        provider.generate([], response_schema=self.schema)
+
+    def test_unsupported_schemas_fail_before_generation(self):
+        from rsi.chat.providers.base import StructuredOutputError
+
+        schemas = [{**self.schema, "oneOf": [{"type": "object"}]}, {**self.schema, "additionalProperties": True},
+                   {**self.schema, "required": []}, {"type": "object", "properties": {}, "additionalProperties": False,
+                    "items": {"type": "string"}}]
+        bounded = copy.deepcopy(self.schema)
+        bounded["properties"]["claims"]["items"]["properties"]["evidence"]["items"]["properties"]["source"]["minimum"] = 1
+        schemas.append(bounded)
+        for provider, call in self.providers:
+            for schema in schemas:
+                with self.subTest(provider=type(provider).__name__, schema=schema):
+                    with self.assertRaises(StructuredOutputError):
+                        provider.generate([], response_schema=schema)
+                    call.assert_not_called()
+        self.grammar.from_json_schema.assert_not_called()
+
+    def test_native_grammar_compile_failure_never_falls_back(self):
+        from rsi.chat.providers.base import StructuredOutputError
+
+        self.grammar.from_json_schema.side_effect = RuntimeError("bad grammar")
+        provider, call = self.providers[0]
+        with self.assertRaises(StructuredOutputError):
+            provider.generate([], response_schema=self.schema)
+        call.assert_not_called()
+
+    def test_transport_and_budget_errors_propagate(self):
+        from rsi.chat.providers.base import StructuredOutputError
+
+        for provider, call in self.providers:
+            for error in (ConnectionError("offline"), ValueError("budget")):
+                with self.subTest(provider=type(provider).__name__, error=error):
+                    call.side_effect = error
+                    with self.assertRaises(type(error)) as caught:
+                        provider.generate([], response_schema=self.schema)
+                    self.assertIs(caught.exception, error)
+                    self.assertNotIsInstance(caught.exception, StructuredOutputError)
 
 
 class TestCreateProvider(unittest.TestCase):

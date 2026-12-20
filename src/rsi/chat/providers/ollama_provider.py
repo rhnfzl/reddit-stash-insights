@@ -5,6 +5,7 @@ import json
 from typing import Iterator
 
 from rsi.chat.providers.base import ChatMessage, estimate_tokens
+from rsi.chat.schemas import check_schema, validate_response
 
 
 class OllamaProvider:
@@ -38,15 +39,19 @@ class OllamaProvider:
                         "num_ctx": self._context_window},
         }
 
-    def generate(self, messages: list[ChatMessage]) -> str:
+    def generate(self, messages: list[ChatMessage], *, response_schema: dict | None = None) -> str:
         """Return a complete response for the given conversation."""
+        payload = self._build_payload(messages, stream=False)
+        if response_schema is not None:
+            check_schema(response_schema)
+            payload["format"] = response_schema
         response = self._requests.post(
             f"{self._base_url}/api/chat",
-            json=self._build_payload(messages, stream=False),
+            json=payload,
         )
         response.raise_for_status()
         content: str = response.json()["message"]["content"]
-        return content
+        return validate_response(content, response_schema) if response_schema is not None else content
 
     def stream(self, messages: list[ChatMessage]) -> Iterator[str]:
         """Yield response tokens incrementally."""

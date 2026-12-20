@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.3
+
+Find useful passages inside saved threads and inspect the evidence behind a chat answer.
+Chat can ask for clarification or report incomplete support instead of answering anyway.
+
+- Stabilize tied search results and recover source diversity from crowded passage rankings.
+- Select complementary passages from the same thread within the existing context limit.
+- Check exact quotes and source references, then ask the model to verify each claim before showing it.
+- Request a per-stage response schema from all three chat providers and validate the returned structure.
+- Compile local schemas directly into native grammars; reject unsupported schema features instead of relaxing the format.
+- Require llama-cpp-python 0.3.36 for the native schema path. Add `jsonschema` to the chat extras.
+- Buffer streamed answers until checks finish; factual answers normally use three model calls.
+- Show answer status, limitations and supporting quotes in the CLI, UI and MCP server.
+- Document keyword search on an existing index without loading an embedding model.
+- Require LanceDB 0.41 or newer for stable cutoff handling.
+
+Chat remains experimental. Support checks can reject useful answers and still miss semantic errors.
+Custom chat providers must accept the keyword-only `response_schema` argument on `generate()`.
+
 ## 0.1.2
 
 Rebuilding an index no longer pays to embed text it already has.

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Optional
 import typer
 
 if TYPE_CHECKING:
-    from rsi.chat.engine import DirectEngine
+    from rsi.chat.engine import ChatResponse, DirectEngine
 
 from rsi import __version__
 
@@ -275,6 +275,7 @@ def _build_chat_engine(
 def _print_sources(sources: list[dict]) -> None:
     """Pretty-print source documents."""
     from rsi.chat.prompt import source_reference
+    from rsi.chat.support import plain_markdown
 
     if not sources:
         typer.echo("  No sources available.")
@@ -285,6 +286,17 @@ def _print_sources(sources: list[dict]) -> None:
         preview = src.get("text", "")[:100].replace("\n", " ")
         typer.echo(f"  [{i}] r/{sub} -- {source_reference(src)}")
         typer.echo(f"      {preview}")
+        for quote in src.get("supporting_quotes", []):
+            typer.echo(f"      Evidence: {plain_markdown(quote)}")
+
+
+def _print_answer_details(response: ChatResponse | None) -> None:
+    if response is None:
+        return
+    if response.status != "answered":
+        typer.echo(f"Answer status: {response.status}")
+    for limitation in response.limitations:
+        typer.echo(limitation)
 
 
 _REPL_HELP = """\
@@ -339,6 +351,7 @@ def _run_repl(engine: DirectEngine, *, limit: int, stream: bool) -> None:
         else:
             resp = engine.chat(line, limit=limit)
             typer.echo(f"\n{resp.answer}")
+            _print_answer_details(resp)
             _print_sources(resp.sources)
             typer.echo()
 
@@ -351,6 +364,7 @@ def _stream_answer(engine: DirectEngine, query: str, *, limit: int) -> None:
         sys.stdout.write(token)
         sys.stdout.flush()
     typer.echo()
+    _print_answer_details(engine.last_response)
     _print_sources(sources)
     typer.echo()
 
@@ -361,7 +375,7 @@ def chat(
     provider: Optional[str] = typer.Option(None, "--provider", "-p", help="LLM provider: ollama, llama-cpp, openai"),
     model: Optional[str] = typer.Option(None, "--model", help="Model name or path"),
     db_path: Optional[Path] = typer.Option(None, "--db-path", help="Path to vector database"),
-    limit: Optional[int] = typer.Option(None, "--limit", "-n", help="Number of context documents"),
+    limit: Optional[int] = typer.Option(None, "--limit", "-n", help="Maximum context passages"),
     mode: Optional[str] = typer.Option(None, "--mode", "-m", help="Search mode: hybrid, semantic, keyword"),
     no_stream: bool = typer.Option(False, "--no-stream", help="Disable streaming (print complete response)"),
 ) -> None:
@@ -394,6 +408,7 @@ def chat(
         else:
             resp = engine.chat(question, limit=_limit)
             typer.echo(resp.answer)
+            _print_answer_details(resp)
             _print_sources(resp.sources)
     else:
         # Interactive REPL

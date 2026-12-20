@@ -47,6 +47,7 @@ EOF
 If the `model` setting isn't a valid file path, rsi scans `~/.rsi/models/` for the first `.gguf` file (sorted alphabetically). This means you can just drop a GGUF into the directory and it works.
 
 Split GGUF files (e.g., `model-00001-of-00003.gguf`) are also detected.
+With multiple models installed, set `model` to the exact GGUF path to select the intended one.
 
 ### GPU Acceleration
 
@@ -154,9 +155,43 @@ model = "Qwen/Qwen2.5-7B-Instruct"  # Model name as loaded in vLLM
 
 ## Context budgets
 
+### Structured chat responses
+
+Chat requests a JSON schema for the reference check, answer draft, and claim verification.
+Each provider checks the returned structure before the existing evidence checks run.
+Schema validation does not establish that a claim is true or answers the question.
+
+The local provider compiles the schema directly into a native grammar, using llama-cpp-python 0.3.36 or newer.
+It rejects unsupported schema features or compilation errors instead of substituting generic JSON.
+Ollama receives the schema through `format`. OpenAI-compatible servers receive a strict `json_schema` response format.
+Compatible servers must support these requests. RSI does not retry without the schema when a request fails.
+
+An invalid reference-check response leaves a visible warning and continues the original search.
+Invalid draft or verification output produces an invalid-response status.
+Connection failures and token-budget errors remain errors.
+Streaming waits for these checks before displaying factual text.
+
+Custom providers must accept the keyword-only `response_schema` argument on `generate()` and honor a supplied schema.
+The argument defaults to `None` for ordinary unstructured calls.
+Use `StructuredOutputError` from `rsi.chat.providers.base` to report an invalid structured response.
+Keep transport failures distinct from model-output errors.
+
+### Complete passages and history
+
 Chat reserves the configured response tokens before packing complete source passages and conversation history.
 Oldest history turns are removed first. Sources that do not fit are omitted from both the prompt and citations.
-If no source fits, RSI returns an explanation without calling the model.
+Before searching, the model identifies subjects named in the question and conversation, without archive passages.
+Extracted names must match the visible question or retained history. Unresolved references can trigger a clarification question.
+If this reference check returns an invalid result, search continues with the original question and a visible uncertainty note.
+If clarification is needed, it asks for the missing detail without searching. A clear question can still have no answer in the archive.
+Clarification uses fixed wording so unchecked model prose cannot introduce factual claims in the question.
+If no source fits, the model can report insufficient evidence. It cannot return a supported factual claim.
+The answer draft contains structured claims and exact source quotes. A final model call checks those claims against the referenced passages.
+Claims with invalid quotes, references, or failed support checks are omitted.
+Invalid answer drafts or support-check formats produce an explicit invalid status.
+All calls use the configured provider and destination. Verification has its own complete token-budget check.
+RSI does not silently truncate evidence to fit that check. Streaming waits until validation finishes.
+A model can still approve an unsupported claim. This is an evidence check, not a factual guarantee.
 Rebuild legacy indexes into passages to use long-thread evidence within small context windows.
 
 Local GGUF models use their chat template and tokenizer for the count.

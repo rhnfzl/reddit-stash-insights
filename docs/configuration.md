@@ -190,7 +190,7 @@ embeddings API outage.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `context_docs` | int | `5` | Number of documents retrieved from the index for each RAG query. Higher values provide more context but increase token usage. |
+| `context_docs` | int | `5` | Maximum context passages selected for each question, including complementary passages from one source. Provider token budgets can omit passages. |
 | `search_mode` | string | `hybrid` | Default search mode for RAG retrieval. Options: `hybrid` (semantic + BM25 with RRF), `semantic` (vector only), `keyword` (BM25 only). |
 | `max_history` | int | `10` | Maximum conversation turns retained in the REPL and Streamlit UI. Older turns are evicted when this limit is reached. |
 
@@ -212,7 +212,7 @@ Most settings can also be overridden per-command via CLI flags:
 rsi index ~/reddit --db-path /tmp/test.lance
 rsi search "query" --mode semantic --limit 20
 rsi chat --provider ollama --model qwen2.5:7b
-rsi chat --no-stream  # Disable streaming (print complete response)
+rsi chat --no-stream  # Print the checked response
 ```
 
 CLI flags take the highest precedence, above environment variables and config file.
@@ -231,3 +231,18 @@ All rsi data lives under `~/.rsi/`:
 └── cache/
     └── s3/              # Cached S3 downloads
 ```
+
+## Search on a constrained machine
+
+Use an existing compatible archive index with keyword mode:
+
+```sh
+python -m pip install 'reddit-stash-insights[index]'
+rsi search "backup schedule" --mode keyword --db-path /path/to/existing/index
+```
+
+Keyword search makes no embedding call and does not load the embedding model.
+Keep the configured provider, model, and chunk settings consistent with that index.
+This does not remove the embedding requirement when building a normal archive index.
+`rsi chat --mode keyword` still needs a chat provider for answer and support checks.
+No keyword memory or latency saving is promised by these instructions.

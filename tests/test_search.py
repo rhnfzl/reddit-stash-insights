@@ -195,7 +195,7 @@ class TestBoundedOverfetch(unittest.TestCase):
         engine = object.__new__(SearchEngine)
         engine._store = Mock()
         duplicate = {"id": "p", "content_type": "post", "text": "best passage"}
-        def candidates(query, *, limit, subreddit):
+        def candidates(query, *, limit, subreddit, exclude_parents=()):
             return [duplicate] * limit
         engine._store.fts_search.side_effect = candidates
         self.assertEqual(engine.search("query", limit=10, mode=SearchMode.KEYWORD), [duplicate])
@@ -235,3 +235,136 @@ class TestRequestedLimit(unittest.TestCase):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
                 engine.search("query", limit=limit, mode=SearchMode.KEYWORD)
         engine._store.fts_search.assert_not_called()
+
+
+class TestParentCrowding(unittest.TestCase):
+    def test_parent_exclusion_reaches_threads_beyond_two_hundred_dominant_chunks(self):
+        import tempfile
+        from pathlib import Path
+        from rsi.config import Settings
+        from rsi.indexer.search import SearchEngine, SearchMode
+
+        class QueryEncoder:
+            calls = 0
+
+            def embed_query(self, query):
+                self.calls += 1
+                return {"dense": [1.0, 0.0]}
+
+        with tempfile.TemporaryDirectory() as directory:
+            encoder = QueryEncoder()
+            engine = SearchEngine(Path(directory), embedder=encoder, settings=Settings(), verify=False)
+            records = [
+                {"id": "a", "content_type": "post", "parent_doc_id": "post:a", "chunk_id": f"a-{i:03}",
+                 "text": "recovery recovery", "vector": [1.0, 0.0], "subreddit": "systems"}
+                for i in range(250)
+            ]
+            records += [
+                {"id": identity, "content_type": "post", "parent_doc_id": f"post:{identity}",
+                 "chunk_id": identity, "text": "recovery", "vector": [0.9, 0.1], "subreddit": "systems"}
+                for identity in ("b", "c")
+            ]
+            engine.store.add_records(records)
+            engine.store.create_fts_index()
+            for mode in SearchMode:
+                encoder.calls = 0
+                with self.subTest(mode=mode):
+                    rows = engine.search("recovery", limit=3, mode=mode, subreddit="systems")
+                    self.assertEqual([row["parent_doc_id"] for row in rows], ["post:a", "post:b", "post:c"])
+                    self.assertEqual(encoder.calls, 0 if mode == SearchMode.KEYWORD else 1)
+
+
+class TestComplementaryContext(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from rsi.config import Settings
+        from rsi.indexer.search import SearchEngine
+
+        class QueryEncoder:
+            calls = 0
+
+            def embed_query(self, query):
+                self.calls += 1
+                return {"dense": [1.0, 0.0]}
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.encoder = QueryEncoder()
+        self.engine = SearchEngine(Path(self.directory.name), embedder=self.encoder, settings=Settings(), verify=False)
+
+    @staticmethod
+    def passage(chunk, parent, source, start, body, vector):
+        return {"id": source.split(":")[1], "content_type": source.split(":")[0], "chunk_id": chunk,
+                "parent_doc_id": parent, "source_doc_id": source, "source_start": start,
+                "source_end": start + len(body), "source_offset_basis": "body", "subreddit": "systems",
+                "text": f"Thread: Cache recovery\n\n{body}", "vector": vector,
+                "file_path": "posts/POST_a.md", "permalink": "/comments/a/thread/",
+                "evidence_refs": [{"evidence_id": source, "permalink": "/comments/a/thread/", "parent_id": "",
+                                   "source_start": start, "source_end": start + len(body)}]}
+
+    def index_passages(self):
+        primary = "cache recovery uses snapshots."
+        self.companion = self.passage("a-next", "post:a", "post:a", 200,
+                                     "cache recovery can restore the archived generation.", [0.99, 0.01])
+        rows = [self.passage("a-primary", "post:a", "post:a", 0, primary, [1.0, 0.0]),
+                self.passage("a-overlap", "post:a", "post:a", 1,
+                             "cache recovery with obsolete retry.", [0.999, 0.001]),
+                self.passage("a-context-copy", "post:a", "comment:c", 1000, primary, [0.998, 0.002]),
+                self.companion,
+                self.passage("b-primary", "post:b", "post:b", 0,
+                             "cache recovery on an independent journal.", [0.9, 0.1])]
+        rows[2]["text"] = f"Thread: Alternate saved context\n\n{primary}"
+        self.engine.store.add_records(rows)
+        self.engine.store.create_fts_index()
+
+    def test_context_keeps_diverse_parents_then_adds_new_evidence(self):
+        from rsi.indexer.search import SearchMode
+
+        self.index_passages()
+        self.assertTrue(callable(getattr(self.engine, "search_context", None)), "context retrieval is missing")
+        rows = self.engine.search_context("cache recovery", limit=3, mode=SearchMode.SEMANTIC)
+        self.assertEqual([row["chunk_id"] for row in rows], ["a-primary", "b-primary", "a-next"])
+        self.assertEqual(rows[2]["text"], self.companion["text"])
+        self.assertEqual(rows[2]["evidence_refs"], self.companion["evidence_refs"])
+        self.assertEqual(rows[2]["file_path"], "posts/POST_a.md")
+        self.assertEqual(self.encoder.calls, 1)
+
+    def test_keyword_context_never_embeds_and_keeps_the_subreddit_filter(self):
+        from rsi.indexer.search import SearchMode
+
+        self.index_passages()
+        self.assertTrue(callable(getattr(self.engine, "search_context", None)), "context retrieval is missing")
+        rows = self.engine.search_context("cache recovery", limit=3, mode=SearchMode.KEYWORD, subreddit="systems")
+        self.assertEqual(len(rows), 3)
+        self.assertNotEqual(rows[0]["parent_doc_id"], rows[1]["parent_doc_id"])
+        self.assertTrue(all(row["subreddit"] == "systems" for row in rows))
+        self.assertEqual(self.encoder.calls, 0)
+
+    def test_context_reuses_a_supplied_query_vector(self):
+        from rsi.indexer.search import SearchMode
+
+        self.index_passages()
+        self.assertTrue(callable(getattr(self.engine, "search_context", None)), "context retrieval is missing")
+        rows = self.engine.search_context("cache recovery", limit=3, mode=SearchMode.SEMANTIC,
+                                          _query_vector=[1.0, 0.0])
+        self.assertEqual([row["chunk_id"] for row in rows], ["a-primary", "b-primary", "a-next"])
+        self.assertEqual(self.encoder.calls, 0)
+
+    def test_context_fills_unused_companion_slots_with_other_parents(self):
+        from rsi.indexer.search import SearchMode
+
+        self.engine.store.add_records([
+            self.passage(f"p{i}-only", f"post:p{i}", f"post:p{i}", 0,
+                         f"cache recovery from volume number {i}.", [1.0 - i * .01, 0.0])
+            for i in range(5)
+        ])
+        rows = self.engine.search_context("cache recovery", limit=5, mode=SearchMode.SEMANTIC)
+        self.assertEqual([row["parent_doc_id"] for row in rows], ["post:p0", "post:p1", "post:p2", "post:p3", "post:p4"])
+
+    def test_context_rejects_invalid_limits_before_embedding(self):
+        invalid_limits: tuple[Any, ...] = (0, -1, True, 1.5)
+        for limit in invalid_limits:
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                self.engine.search_context("cache recovery", limit=limit)
+        self.assertEqual(self.encoder.calls, 0)

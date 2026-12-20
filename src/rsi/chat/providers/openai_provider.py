@@ -5,6 +5,7 @@ import os
 from typing import Iterator
 
 from rsi.chat.providers.base import ChatMessage, estimate_tokens
+from rsi.chat.schemas import check_schema, validate_response
 
 
 class OpenAIProvider:
@@ -32,15 +33,23 @@ class OpenAIProvider:
         self._max_tokens = max_tokens
         self._context_window = context_window
 
-    def generate(self, messages: list[ChatMessage]) -> str:
+    def generate(self, messages: list[ChatMessage], *, response_schema: dict | None = None) -> str:
         """Return a complete response for the given conversation."""
+        options = {}
+        if response_schema is not None:
+            check_schema(response_schema)
+            options["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "rsi_response", "strict": True, "schema": response_schema,
+            }}
         response = self._client.chat.completions.create(
             model=self._model,
             messages=[m.to_dict() for m in messages],
             temperature=self._temperature,
             max_tokens=self._max_tokens,
+            **options,
         )
-        return response.choices[0].message.content
+        content = response.choices[0].message.content
+        return validate_response(content, response_schema) if response_schema is not None else content
 
     def stream(self, messages: list[ChatMessage]) -> Iterator[str]:
         """Yield response tokens incrementally."""

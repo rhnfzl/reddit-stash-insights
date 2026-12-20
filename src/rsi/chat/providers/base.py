@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 
+class StructuredOutputError(ValueError):
+    """The requested response schema could not be enforced or the output failed it."""
+
+
 @dataclass(frozen=True, slots=True)
 class ChatMessage:
     """A single message in a chat conversation."""
@@ -46,7 +50,7 @@ class LLMProvider(Protocol):
         """Count input tokens including chat template and reply framing."""
         ...
 
-    def generate(self, messages: list[ChatMessage]) -> str:
+    def generate(self, messages: list[ChatMessage], *, response_schema: dict | None = None) -> str:
         """Return a complete response for the given conversation."""
         ...
 

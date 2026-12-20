@@ -86,7 +86,9 @@ REDDIT_CHAT_TOOL = Tool(
     name="reddit_chat",
     description=(
         "Ask a question about the user's saved Reddit content using RAG. "
-        "Retrieves relevant documents and generates an answer with an LLM."
+        "Selects evidence passages and checks quoted references and proposed claims before answering. "
+        "May ask for clarification or return a partial, insufficient, or invalid status. "
+        "Factual answers normally use three model calls; these checks are not a factual guarantee."
     ),
     inputSchema={
         "type": "object",
@@ -97,7 +99,7 @@ REDDIT_CHAT_TOOL = Tool(
             },
             "limit": {
                 "type": "integer",
-                "description": f"Number of context documents to retrieve (1-{MAX_LIMIT})",
+                "description": f"Maximum context passages, including complementary excerpts (1-{MAX_LIMIT})",
                 "default": 5,
             },
         },
@@ -160,6 +162,7 @@ def _chat_sync(query: str, limit: int) -> str:
     """Answer one question with a fresh engine, so no history leaks between calls or clients."""
     from rsi.chat.engine import DirectEngine
     from rsi.chat.prompt import source_reference
+    from rsi.chat.support import plain_markdown
     from rsi.chat.providers.availability import find_available_provider, provider_destination
     from rsi.chat.providers.base import create_provider
     from rsi.config import Settings
@@ -181,10 +184,14 @@ def _chat_sync(query: str, limit: int) -> str:
     resp = engine.chat(query, limit=limit)
 
     parts = [resp.answer]
+    if resp.status != "answered":
+        parts.append(f"Answer status: {resp.status}")
+    parts.extend(resp.limitations)
     if resp.sources:
         parts.append("\nSources:")
         for i, src in enumerate(resp.sources, 1):
             parts.append(f"  [{i}] r/{src.get('subreddit', '?')} -- {source_reference(src)}")
+            parts.extend(f"    Evidence: {plain_markdown(quote)}" for quote in src.get("supporting_quotes", []))
     return "\n".join(parts)
 
 
