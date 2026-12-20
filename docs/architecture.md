@@ -112,15 +112,26 @@ All LLM backends implement the `LLMProvider` Protocol (defined in `chat/provider
 class LLMProvider(Protocol):
     @property
     def context_window(self) -> int: ...
-    def generate(self, messages: list[ChatMessage]) -> str: ...
+    @property
+    def max_output_tokens(self) -> int: ...
+    def count_tokens(self, messages: list[ChatMessage]) -> int: ...
+    def generate(
+        self, messages: list[ChatMessage], *, response_schema: dict | None = None
+    ) -> str: ...
     def stream(self, messages: list[ChatMessage]) -> Iterator[str]: ...
 ```
 
-This uses Python's structural typing — any class with these methods satisfies the protocol, no inheritance required. The `create_provider()` factory instantiates the right class by name.
+Custom providers implement these methods without inheriting a base class. They must honor a supplied response schema or report an error.
+The `create_provider()` factory selects a provider by name.
+
+Chat requests a separate schema for each stage. Local decoding uses an explicit grammar; remote providers send their native schema request.
+Actual responses pass structure validation before the evidence readers check quotes, citations, and semantic support.
+Raw provider streaming remains separate from chat streaming, which buffers the checked result.
 
 ### Deferred Imports
 
-Optional dependencies (llama-cpp-python, ollama, openai, streamlit, mcp) are imported at the point of use, not at module level. This means the core package works with just `pyyaml` and `typer`, and heavier dependencies are only loaded when needed.
+Optional dependencies are imported when needed. The chat extras include `jsonschema`; core and keyword-only installations do not require it.
+The core package still uses only `pyyaml` and `typer`.
 
 ### Hybrid Search (RRF)
 

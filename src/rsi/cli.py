@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Optional
 import typer
 
 if TYPE_CHECKING:
-    from rsi.chat.engine import DirectEngine
+    from rsi.chat.engine import ChatResponse, DirectEngine
 
 from rsi import __version__
 
@@ -275,6 +275,7 @@ def _build_chat_engine(
 def _print_sources(sources: list[dict]) -> None:
     """Pretty-print source documents."""
     from rsi.chat.prompt import source_reference
+    from rsi.chat.support import plain_markdown, terminal_text
 
     if not sources:
         typer.echo("  No sources available.")
@@ -285,6 +286,17 @@ def _print_sources(sources: list[dict]) -> None:
         preview = src.get("text", "")[:100].replace("\n", " ")
         typer.echo(f"  [{i}] r/{sub} -- {source_reference(src)}")
         typer.echo(f"      {preview}")
+        for quote in src.get("supporting_quotes", []):
+            typer.echo(f"      Evidence: {terminal_text(plain_markdown(quote))}")
+
+
+def _print_answer_details(response: ChatResponse | None) -> None:
+    if response is None:
+        return
+    if response.status != "answered":
+        typer.echo(f"Answer status: {response.status}")
+    for limitation in response.limitations:
+        typer.echo(limitation)
 
 
 _REPL_HELP = """\
@@ -298,6 +310,8 @@ Commands:
 
 def _run_repl(engine: DirectEngine, *, limit: int, stream: bool) -> None:
     """Interactive read-eval-print loop."""
+    from rsi.chat.support import terminal_text
+
     typer.echo("rsi chat  --  type /help for commands, /quit to exit\n")
 
     while True:
@@ -338,19 +352,23 @@ def _run_repl(engine: DirectEngine, *, limit: int, stream: bool) -> None:
             _stream_answer(engine, line, limit=limit)
         else:
             resp = engine.chat(line, limit=limit)
-            typer.echo(f"\n{resp.answer}")
+            typer.echo(f"\n{terminal_text(resp.answer)}")
+            _print_answer_details(resp)
             _print_sources(resp.sources)
             typer.echo()
 
 
 def _stream_answer(engine: DirectEngine, query: str, *, limit: int) -> None:
     """Stream tokens to stdout, then print sources."""
+    from rsi.chat.support import terminal_text
+
     token_iter, sources = engine.chat_stream(query, limit=limit)
     typer.echo()
     for token in token_iter:
-        sys.stdout.write(token)
+        sys.stdout.write(terminal_text(token))
         sys.stdout.flush()
     typer.echo()
+    _print_answer_details(engine.last_response)
     _print_sources(sources)
     typer.echo()
 
@@ -361,11 +379,12 @@ def chat(
     provider: Optional[str] = typer.Option(None, "--provider", "-p", help="LLM provider: ollama, llama-cpp, openai"),
     model: Optional[str] = typer.Option(None, "--model", help="Model name or path"),
     db_path: Optional[Path] = typer.Option(None, "--db-path", help="Path to vector database"),
-    limit: Optional[int] = typer.Option(None, "--limit", "-n", help="Number of context documents"),
+    limit: Optional[int] = typer.Option(None, "--limit", "-n", help="Maximum context passages"),
     mode: Optional[str] = typer.Option(None, "--mode", "-m", help="Search mode: hybrid, semantic, keyword"),
     no_stream: bool = typer.Option(False, "--no-stream", help="Disable streaming (print complete response)"),
 ) -> None:
     """Ask questions about your Reddit archive using RAG chat."""
+    from rsi.chat.support import terminal_text
     from rsi.config import Settings
 
     settings = Settings.load()
@@ -393,7 +412,8 @@ def chat(
             _stream_answer(engine, question, limit=_limit)
         else:
             resp = engine.chat(question, limit=_limit)
-            typer.echo(resp.answer)
+            typer.echo(terminal_text(resp.answer))
+            _print_answer_details(resp)
             _print_sources(resp.sources)
     else:
         # Interactive REPL

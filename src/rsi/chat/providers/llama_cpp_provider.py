@@ -1,9 +1,11 @@
 """llama-cpp-python LLM provider -- loads GGUF models directly."""
 from __future__ import annotations
 
+import json
 from typing import Iterator
 
-from rsi.chat.providers.base import ChatMessage
+from rsi.chat.providers.base import ChatMessage, StructuredOutputError
+from rsi.chat.schemas import check_schema, validate_response
 
 
 class LlamaCppProvider:
@@ -63,14 +65,25 @@ class LlamaCppProvider:
         # Counting and generation must render the same template, including stop tokens.
         self._llm.chat_handler = chat_formatter_to_chat_completion_handler(self._formatter)
 
-    def generate(self, messages: list[ChatMessage]) -> str:
+    def generate(self, messages: list[ChatMessage], *, response_schema: dict | None = None) -> str:
         """Return a complete response for the given conversation."""
+        options = {}
+        if response_schema is not None:
+            from llama_cpp import LlamaGrammar
+
+            check_schema(response_schema)
+            try:
+                options["grammar"] = LlamaGrammar.from_json_schema(json.dumps(response_schema), verbose=False)
+            except Exception as exc:
+                raise StructuredOutputError("The response schema could not compile to a native grammar") from exc
         response = self._llm.create_chat_completion(
             messages=[m.to_dict() for m in messages],
             max_tokens=self._max_tokens,
             temperature=self._temperature,
+            **options,
         )
-        return response["choices"][0]["message"]["content"]
+        content = response["choices"][0]["message"]["content"]
+        return validate_response(content, response_schema) if response_schema is not None else content
 
     def stream(self, messages: list[ChatMessage]) -> Iterator[str]:
         """Yield response tokens incrementally."""

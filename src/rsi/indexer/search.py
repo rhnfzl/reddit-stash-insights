@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -222,16 +222,23 @@ class SearchEngine:
         subreddit: Optional[str] = None,
         *,
         _query_vector: Optional[List[float]] = None,
+        include_parents: Optional[Collection[str]] = None,
+        exclude_parents: Collection[str] = (),
     ) -> List[Dict[str, Any]]:
         """Fetch raw ranked passages so evaluation can measure actual pool depth."""
         if type(limit) is not int or limit < 1:
             raise ValueError("search limit must be a positive integer")
+        filters: dict[str, Any] = {}
+        if include_parents is not None:
+            filters["include_parents"] = include_parents
+        if exclude_parents:
+            filters["exclude_parents"] = exclude_parents
         if mode == SearchMode.KEYWORD:
-            return self._store.fts_search(query, limit=limit, subreddit=subreddit)
+            return self._store.fts_search(query, limit=limit, subreddit=subreddit, **filters)
         vector = _query_vector if _query_vector is not None else self._get_embedder().embed_query(query)["dense"]
         if mode == SearchMode.SEMANTIC:
-            return self._store.vector_search(vector, limit=limit, subreddit=subreddit)
-        return self._store.hybrid_search(query=query, query_vector=vector, limit=limit, subreddit=subreddit)
+            return self._store.vector_search(vector, limit=limit, subreddit=subreddit, **filters)
+        return self._store.hybrid_search(query=query, query_vector=vector, limit=limit, subreddit=subreddit, **filters)
 
     def search(
         self,
@@ -239,19 +246,20 @@ class SearchEngine:
         limit: int = 10,
         mode: SearchMode = SearchMode.HYBRID,
         subreddit: Optional[str] = None,
+        *,
+        _query_vector: Optional[List[float]] = None,
     ) -> List[Dict[str, Any]]:
         """Return the best passage for each unique source thread."""
         if type(limit) is not int or limit < 1:
             raise ValueError("search limit must be a positive integer")
         vector: list[float] = []
         if mode != SearchMode.KEYWORD:
-            vector = self._get_embedder().embed_query(query)["dense"]
+            vector = _query_vector if _query_vector is not None else self._get_embedder().embed_query(query)["dense"]
         results: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for candidate_limit in (max(50, limit), max(100, 2 * limit), max(200, 4 * limit)):
             rows = self.search_candidates(query, limit=candidate_limit, mode=mode,
-                                          subreddit=subreddit, _query_vector=vector)
-            seen: set[str] = set()
-            results = []
+                                          subreddit=subreddit, _query_vector=vector, exclude_parents=seen)
             for row in rows:
                 identity = canonical_doc_id(row)
                 if identity not in seen:
@@ -262,3 +270,73 @@ class SearchEngine:
             if len(rows) < candidate_limit:
                 break
         return results
+
+    @staticmethod
+    def _comparison_body(row: dict[str, Any]) -> str:
+        """Compare saved body text without repeated chunk title/context prefixes."""
+        text = str(row.get("text", ""))
+        start, end = row.get("source_start"), row.get("source_end")
+        if (row.get("source_offset_basis") == "body" and type(start) is int and type(end) is int
+                and 0 < end - start <= len(text)):
+            text = text[-(end - start):]
+        return " ".join(text.casefold().split())
+
+    @classmethod
+    def _adds_evidence(cls, candidate: dict[str, Any], selected: list[dict[str, Any]]) -> bool:
+        """Keep new ranked body spans, excluding duplicates and mostly covered windows."""
+        body = cls._comparison_body(candidate)
+        if not body or any(body == cls._comparison_body(row) for row in selected):
+            return False
+        start, end = candidate.get("source_start"), candidate.get("source_end")
+        if type(start) is not int or type(end) is not int or end <= start:
+            return True
+        coordinate = (candidate.get("source_doc_id"), candidate.get("file_path"), candidate.get("source_offset_basis"))
+        if not coordinate[0] or not coordinate[2]:
+            return True
+        overlaps = []
+        for row in selected:
+            if (row.get("source_doc_id"), row.get("file_path"), row.get("source_offset_basis")) != coordinate:
+                continue
+            other_start, other_end = row.get("source_start"), row.get("source_end")
+            if type(other_start) is int and type(other_end) is int and max(start, other_start) < min(end, other_end):
+                overlaps.append((max(start, other_start), min(end, other_end)))
+        covered, previous = 0, start
+        for low, high in sorted(overlaps):
+            covered += max(0, high - max(low, previous))
+            previous = max(previous, high)
+        return covered * 2 < end - start
+
+    def search_context(
+        self,
+        query: str,
+        limit: int = 5,
+        mode: SearchMode = SearchMode.HYBRID,
+        subreddit: Optional[str] = None,
+        *,
+        _query_vector: Optional[List[float]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return diverse source passages plus complementary evidence within a total limit.
+
+        At least two distinct parents lead when available. Remaining reserved
+        slots can carry a second ranked passage from a primary parent. Each
+        scoped pool contains at most 20 passages; no parent contributes more
+        than two. Missing companions leave slots for further diverse parents.
+        """
+        if type(limit) is not int or limit < 1:
+            raise ValueError("search limit must be a positive integer")
+        vector: list[float] = []
+        if mode != SearchMode.KEYWORD:
+            vector = _query_vector if _query_vector is not None else self._get_embedder().embed_query(query)["dense"]
+        parents = self.search(query, limit=limit, mode=mode, subreddit=subreddit, _query_vector=vector)
+        primary_count = min(len(parents), limit, max(2, (limit + 1) // 2))
+        selected = parents[:primary_count]
+        for primary in parents[:primary_count]:
+            if len(selected) >= limit:
+                break
+            candidates = self.search_candidates(query, limit=20, mode=mode, subreddit=subreddit,
+                                                _query_vector=vector, include_parents=[canonical_doc_id(primary)])
+            for candidate in candidates:
+                if self._adds_evidence(candidate, selected):
+                    selected.append(candidate)
+                    break
+        return [*selected, *parents[primary_count:]][:limit]

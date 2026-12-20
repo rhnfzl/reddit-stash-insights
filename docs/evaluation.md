@@ -14,6 +14,8 @@ Use a directory outside the checkout, or the ignored `data/eval/` directory.
 The default `evaluation.json` output is also ignored. A different output name may need its own ignore rule.
 From a source checkout, run `python scripts/check_eval_privacy.py --working-tree` before staging changes.
 The committed-tree check runs in CI and the repository's optional pre-push script.
+Both also check each new commit, because a file added in one commit and deleted in the next is still published.
+Run `python scripts/check_eval_privacy.py --history origin/main..HEAD` to check a branch by hand.
 It catches known private paths and evaluation formats; it is not a general secret or personal-data detector.
 
 `rsi eval` does not select a chat model or upload data for judging.
@@ -57,7 +59,7 @@ Run these commands from the checkout after building the wheel:
 ```sh
 python -m build
 python -m venv /tmp/rsi-wheel-eval
-/tmp/rsi-wheel-eval/bin/python -m pip install './dist/reddit_stash_insights-0.1.1-py3-none-any.whl[index]'
+/tmp/rsi-wheel-eval/bin/python -m pip install './dist/reddit_stash_insights-0.1.3-py3-none-any.whl[index]'
 cd /tmp
 /tmp/rsi-wheel-eval/bin/rsi eval --fixture --mode keyword --split all --output /tmp/rsi-wheel-report.json
 ```

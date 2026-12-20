@@ -57,8 +57,10 @@ jobs:
 
       - name: Smoke test fixture index and health check
         # Builds a tiny index with a stub embedder (no network), then runs the image HEALTHCHECK command on it.
+        # The rows are identical so health and keyword search go through the equal-score cutoff path.
         run: |
-          docker run --rm -i --entrypoint sh -e RSI_DB_PATH=/tmp/idx "$TEST_TAG" -c 'python - && rsi health' <<'PY'
+          docker run --rm -i --entrypoint sh -e RSI_DB_PATH=/tmp/idx "$TEST_TAG" \
+            -c 'python - && rsi health && rsi search zebrafish --mode keyword --limit 50' <<'PY'
           from pathlib import Path
 
           from rsi.config import Settings
@@ -76,8 +78,10 @@ jobs:
           db = Path("/tmp/idx")
           engine = SearchEngine(db, embedder=Stub(), settings=Settings.load())
           meta = {"subreddit": "x", "score": 0, "timestamp": "", "file_path": "x.md", "content_type": "post", "source": "own"}
-          dim = engine.index_texts(["zebrafish fixture row"], ["f1"], [meta])
-          write_meta(db, provider="openai", model="text-embedding-3-small", dim=dim, rows=1, parse_errors=0)
+          rows = 60
+          ids = [f"f{i}" for i in range(rows)]
+          dim = engine.index_texts(["zebrafish fixture row"] * rows, ids, [{**meta, "file_path": f"{i}.md"} for i in ids])
+          write_meta(db, provider="openai", model="text-embedding-3-small", dim=dim, rows=rows, parse_errors=0)
           PY
 
   publish:

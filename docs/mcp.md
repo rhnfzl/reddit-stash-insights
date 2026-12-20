@@ -168,7 +168,7 @@ Ask questions about your Reddit archive using RAG. Retrieves relevant documents 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `query` | string | *(required)* | Question about your Reddit archive |
-| `limit` | integer | 5 | Number of context documents to retrieve |
+| `limit` | integer | 5 | Maximum context passages |
 
 ## Example Prompts
 
@@ -230,3 +230,10 @@ Run `rsi index ~/reddit` first to build the search index.
 ### Slow first response
 
 The first tool call loads the BGE-M3 embedding model (~2GB). Subsequent calls are fast. If using `llama-cpp`, the GGUF model also loads on first `reddit_chat` call.
+
+## Checked chat responses
+
+`reddit_chat` can return a supported answer, a partial answer, a clarification question, insufficient evidence, or an invalid-output explanation.
+Partial and invalid responses include their status and limits. Sources retain passage identity, offsets, and checked supporting quotes.
+A factual answer normally needs three calls to the configured chat provider: a clarity check, one draft, and one support check.
+The provider destination and cloud fallback rules remain unchanged. These model checks do not guarantee factual accuracy.

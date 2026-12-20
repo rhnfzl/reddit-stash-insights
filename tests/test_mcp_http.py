@@ -82,8 +82,15 @@ class TestToolHandlers(unittest.TestCase):
             def count_tokens(self, messages):
                 return sum(len(m.content.encode("utf-8")) + 16 for m in messages)
 
-            def generate(self, messages):
-                return "answer"
+            def generate(self, messages, *, response_schema=None):
+                from rsi.chat.prompt import CLARITY_PROMPT
+
+                if messages[0].content == CLARITY_PROMPT:
+                    return json.dumps({"subjects": [messages[-1].content]})
+                if messages[0].content.startswith("Check each proposed claim"):
+                    return '{"claims":[{"id":1,"supported":true}]}'
+                return '{"status":"answered","claims":[{"text":"answer",' \
+                       '"evidence":[{"source":1,"quote":"hit for q"}]}],"question":null}'
 
             def stream(self, messages):
                 yield "answer"
@@ -113,6 +120,18 @@ class TestToolHandlers(unittest.TestCase):
         for value in ("[1]", "/archive/thread.md", "comment:answer", "post:thread:4", "600:612",
                       "https://reddit.com/evidence"):
             self.assertIn(value, text)
+
+    def test_chat_exposes_partial_status_and_checked_quotes(self):
+        from rsi.chat.engine import ChatResponse
+
+        response = ChatResponse("Supported part [1]", [{"text": "passage", "supporting_quotes": ["Exact fact"]}],
+                                "partial", ["No support for the other part."])
+        with patch("rsi.chat.providers.availability.find_available_provider", return_value=("ollama", "model", None)), \
+                patch("rsi.chat.providers.base.create_provider"), \
+                patch("rsi.chat.engine.DirectEngine.chat", return_value=response):
+            output = asyncio.run(self.srv._handle_reddit_chat({"query": "q"}))[0].text
+        for value in ("Answer status: partial", "No support for the other part.", "Evidence: Exact fact"):
+            self.assertIn(value, output)
 
 
 @unittest.skipUnless(HAS_MCP, "requires mcp extra")

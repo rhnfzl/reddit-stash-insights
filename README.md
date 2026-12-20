@@ -1,10 +1,19 @@
 # Reddit Stash Insights
 
+Stop digging through saved Reddit posts. Find the advice you need without opening every file.
+
+Search the posts and comments you keep with [reddit-stash](https://github.com/rhnfzl/reddit-stash).
+For example, ask what you saved about backups and check the answer against the original posts.
+
 [![Python](https://img.shields.io/badge/Python-3.11+-blue.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![CI](https://github.com/rhnfzl/reddit-stash-insights/actions/workflows/compatibility.yml/badge.svg)](https://github.com/rhnfzl/reddit-stash-insights/actions/workflows/compatibility.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 
-> Companion to [reddit-stash](https://github.com/rhnfzl/reddit-stash), adds semantic search and AI chat to your Reddit archive.
+Try a sample archive before using your own files (requires [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uvx --from 'reddit-stash-insights[index]' rsi eval --fixture --split all
+```
 
 ![Scan, keyword search, and evaluation on a synthetic archive](https://raw.githubusercontent.com/rhnfzl/reddit-stash-insights/main/docs/assets/rsi-demo.gif)
 
@@ -19,9 +28,9 @@ reddit-stash saves  -->  rsi indexes  -->  search & chat
 
 ## Features
 
-- **Hybrid search:** combines semantic (BGE-M3, 1024-dim) and keyword (BM25 via Tantivy) search with RRF reranking
-- **RAG chat:** ask questions about your archive using local or cloud LLMs with streaming responses
-- **Bounded evidence:** packs complete passages within the chat model budget and cites only included sources
+- **Hybrid search:** combines semantic (BGE-M3, 1024-dim) and keyword (BM25) search with RRF reranking
+- **Experimental chat:** ask about your archive, inspect supporting quotes, and get clarification or partial answers when evidence is missing
+- **Bounded evidence:** selects complementary passages within the chat model budget and checks quoted references before showing an answer
 - **Multiple LLM providers:** llama-cpp (local GGUF), Ollama, OpenAI-compatible (vLLM, LM Studio)
 - **Local fallback:** switches between local providers; cloud fallback requires explicit consent
 - **MCP server:** expose search and chat as tools for Claude Code
@@ -130,12 +139,21 @@ rsi search "python tutorial" --mode keyword        # BM25 keyword only
 rsi search "rust" --subreddit programming -n 5     # Filter by subreddit
 ```
 
+Keyword mode uses an existing index without loading an embedding model or calling an embedding API.
+Install the `index` extra when you only need keyword search. Use the settings that match the existing index.
+Building a normal archive index still needs an embedding provider. The packaged evaluation fixture builds its own temporary keyword index.
+
 ### Chat
 
-Ask questions using RAG with your preferred LLM:
+Ask questions using your preferred chat model. Chat remains experimental and can reject useful answers even when it finds relevant passages.
+RSI checks exact evidence quotes and asks the model to verify proposed claims before displaying an answer.
+An answer can be partial, ask for clarification, or report insufficient evidence.
+These model checks can miss errors. Inspect the quoted passages before relying on the result.
+Answers with factual claims normally need three model calls. Streaming buffers the response until checks finish.
+
 
 ```bash
-# Single question (streams response by default)
+# Single question (shown after source checks)
 rsi chat "summarize my saved cooking recipes"
 
 # Interactive REPL with conversation history
