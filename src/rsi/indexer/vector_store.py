@@ -137,23 +137,15 @@ class VectorStore:
         return " AND ".join(f"({term})" for term in terms)
 
     def _identity_batches(self, query: Any) -> Iterator[dict[str, Any]]:
-        """Stream identity metadata; FTS lacks the public batch method in LanceDB.
-
-        The narrow fallback is the RecordBatchReader dispatch used by FTS
-        to_arrow, without its read_all. Both APIs exist in the supported LanceDB releases.
-        Unsupported dispatch fails explicitly rather than truncating a tie.
-        """
+        """Yield identity metadata in batches of 256 rows."""
         try:
             reader = query.to_batches(batch_size=256)
         except NotImplementedError:
-            execute = getattr(self._table, "_execute_query", None)
-            serialize = getattr(query, "to_query_object", None)
-            if not callable(execute) or not callable(serialize):
-                raise RuntimeError("LanceDB cannot stream cutoff ties; install a compatible index dependency")
-            try:
-                reader = execute(serialize(), batch_size=256)
-            except TypeError as error:
-                raise RuntimeError("LanceDB cannot stream cutoff ties with a bounded batch size") from error
+            # shortcut: FTS has no public to_batches, so the tied identity columns load as one Arrow table;
+            # stream them once LanceDB supports to_batches for FTS queries.
+            for batch in query.to_arrow().to_batches(max_chunksize=256):
+                yield from batch.to_pylist()
+            return
         try:
             for batch in reader:
                 yield from batch.to_pylist()
@@ -165,7 +157,7 @@ class VectorStore:
     ) -> List[Dict[str, Any]]:
         """Close a backend cutoff tie before selecting stable winners.
 
-        Only a size-limit heap and bounded identity batches enter Python.
+        Only a size-limit heap and identity batches enter Python.
         Worst-case tie closure scans every matching identity. Full passage
         text and vectors are fetched only for the winning rows.
         """

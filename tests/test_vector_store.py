@@ -344,7 +344,7 @@ class TestStableCutoff(unittest.TestCase):
                         self.assertEqual([r["id"] for r in search(exclude_parents=["post:a"])], ["d"])
                         self.assertEqual(search(include_parents=[]), [])
 
-    def test_cutoff_closure_streams_only_identity_columns_in_bounded_batches(self):
+    def test_cutoff_closure_reads_only_identity_columns(self):
         from unittest.mock import patch
         from rsi.indexer.vector_store import VectorStore
 
@@ -353,14 +353,22 @@ class TestStableCutoff(unittest.TestCase):
             store.add_records([{"id": f"p{i:04}", "content_type": "post", "text": "shared tutorial",
                                 "vector": [1.0, 0.0]} for i in reversed(range(600))])
             store.create_fts_index()
-            original = store._table._execute_query
-            with patch.object(store._table, "_execute_query", wraps=original) as dispatch:
+            seen: list = []
+            original = store._identity_batches
+
+            def record(query):
+                for row in original(query):
+                    seen.append(row)
+                    yield row
+
+            with patch.object(store, "_identity_batches", side_effect=record):
                 self.assertEqual([r["id"] for r in store.fts_search("tutorial", limit=3)], ["p0000", "p0001", "p0002"])
-            streams = [call for call in dispatch.call_args_list if call.kwargs.get("batch_size") == 256]
-            self.assertTrue(streams)
-            for call in streams:
-                self.assertNotIn("text", call.args[0].columns)
-                self.assertNotIn("vector", call.args[0].columns)
+                self.assertEqual([r["id"] for r in store.vector_search([1.0, 0.0], limit=3)],
+                                 ["p0000", "p0001", "p0002"])
+            self.assertEqual(len(seen), 1200)
+            for row in seen:
+                self.assertNotIn("text", row)
+                self.assertNotIn("vector", row)
 
     def test_nontied_hybrid_matches_installed_rrf_with_subreddit_filter(self):
         from lancedb.query import LanceHybridQueryBuilder

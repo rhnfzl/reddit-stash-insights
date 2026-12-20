@@ -14,7 +14,10 @@ Chat can ask for clarification or report incomplete support instead of answering
 - Buffer streamed answers until checks finish; factual answers normally use three model calls.
 - Show answer status, limitations and supporting quotes in the CLI, UI and MCP server.
 - Document keyword search on an existing index without loading an embedding model.
-- Require LanceDB 0.41 or newer for stable cutoff handling.
+- Require LanceDB 0.41 or newer for stable cutoff handling. Tie handling uses only public LanceDB query methods.
+- Print exact supporting quotes and answers in the terminal without Markdown escapes.
+- The privacy check now reads every outgoing commit in the pre-push hook and every pull request commit in CI,
+  so a personal file that is added and then deleted is still blocked.
 
 Chat remains experimental. Support checks can reject useful answers and still miss semantic errors.
 Custom chat providers must accept the keyword-only `response_schema` argument on `generate()`.

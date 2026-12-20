@@ -101,19 +101,68 @@ def check(root: Path, ref: str | None) -> list[tuple[str, str]]:
     return failures
 
 
-def outgoing_refs(lines: Iterable[str]) -> list[str]:
+def check_history(root: Path, revisions: list[str]) -> list[tuple[str, str, str]]:
+    """Check every file each listed commit adds or changes: a later deletion does not unpublish it."""
+    failures = []
+    for commit in git(root, "rev-list", *revisions).decode().split():
+        changed = git(root, "diff-tree", "-r", "-m", "--root", "--no-commit-id", "--name-only", "-z",
+                      "--diff-filter=AMT", commit).decode().split("\0")
+        for name in sorted(set(filter(None, changed))):
+            reason = violation(name, git(root, "show", f"{commit}:{name}"))
+            if reason:
+                failures.append((commit, name, reason))
+    return failures
+
+
+def outgoing_refs(lines: Iterable[str]) -> list[tuple[str, str]]:
+    """Return (local, remote) object IDs for each pushed ref that is not a deletion."""
     refs = []
     for line in lines:
         parts = line.split()
         if not parts:
             continue
-        if len(parts) != 4 or len(parts[1]) not in (40, 64) or any(
-            character not in "0123456789abcdefABCDEF" for character in parts[1]
+        if len(parts) != 4 or any(
+            len(sha) not in (40, 64) or any(character not in "0123456789abcdefABCDEF" for character in sha)
+            for sha in (parts[1], parts[3])
         ):
             raise ValueError("invalid pre-push ref record")
         if set(parts[1]) != {"0"}:
-            refs.append(parts[1])
+            refs.append((parts[1], parts[3]))
     return refs
+
+
+def outgoing_revisions(root: Path, local: str, remote: str) -> list[str]:
+    """Commits reachable from the pushed object that no remote-tracking ref already has."""
+    revisions = [local, "--not", "--remotes"]
+    known = set(remote) != {"0"} and subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", f"{remote}^{{commit}}"], capture_output=True,
+    ).returncode == 0
+    return [*revisions, remote] if known else revisions
+
+
+def history_self_check() -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        commit = ["-c", "user.name=check", "-c", "user.email=check@example.invalid", "-c", "commit.gpgsign=false",
+                  "commit", "-q", "-m"]
+        git(root, "init", "-q")
+        (root / "README.txt").write_text("fictional")
+        git(root, "add", "README.txt")
+        git(root, *commit, "base")
+        base = git(root, "rev-parse", "HEAD").decode().strip()
+        (root / "questions.jsonl").write_text('{"query_id":"q1","query":"fictional"}')
+        git(root, "add", "questions.jsonl")
+        git(root, *commit, "add")
+        git(root, "rm", "-q", "questions.jsonl")
+        git(root, *commit, "delete")
+        tip = git(root, "rev-parse", "HEAD").decode().strip()
+        assert check(root, tip) == []
+        assert [name for _, name, _ in check_history(root, outgoing_revisions(root, tip, "0" * 40))] == [
+            "questions.jsonl"]
+        assert check_history(root, outgoing_revisions(root, tip, tip)) == []
+        assert check_history(root, [f"{base}..{tip}"])
 
 
 def self_check() -> None:
@@ -136,7 +185,7 @@ def self_check() -> None:
     assert violation("schemas/questions.schema.json", b'{"properties":{"query_id":{"type":"string"}}}') is None
     assert violation(LEGACY_AGGREGATE, json.dumps(WITHDRAWN_RECORD).encode()) is None
     assert violation(LEGACY_AGGREGATE, json.dumps({**WITHDRAWN_RECORD, "metrics": {}}).encode())
-    assert outgoing_refs([f"refs/heads/example {'a' * 40} refs/heads/example {'b' * 40}"]) == ["a" * 40]
+    assert outgoing_refs([f"refs/heads/example {'a' * 40} refs/heads/example {'b' * 40}"]) == [("a" * 40, "b" * 40)]
     assert outgoing_refs([f"(delete) {'0' * 40} refs/heads/example {'b' * 40}"]) == []
     try:
         outgoing_refs(["malformed"])
@@ -144,7 +193,8 @@ def self_check() -> None:
         pass
     else:
         raise AssertionError("Malformed push input passed the privacy check")
-    print("PASS: 22 fictional privacy checks")
+    history_self_check()
+    print("PASS: 26 fictional privacy checks")
 
 
 def main() -> int:
@@ -153,19 +203,27 @@ def main() -> int:
     mode.add_argument("--working-tree", action="store_true", help="Inspect proposed local changes without staging them")
     mode.add_argument("--ref", default=None, help="Inspect a committed tree; defaults to HEAD")
     mode.add_argument("--pre-push", action="store_true", help="Read outgoing Git hook refs from stdin")
+    mode.add_argument("--history", metavar="RANGE", help="Inspect every commit in a range, e.g. origin/main..HEAD")
     mode.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
     if args.self_check:
         self_check()
         return 0
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
-    refs: list[str | None] = [None if args.working_tree else args.ref or "HEAD"]
-    if args.pre_push:
+    failures: list[tuple[str | None, str, str]] = []
+    if args.history:
+        failures += check_history(root, [args.history])
+    elif args.pre_push:
         try:
-            refs = outgoing_refs(sys.stdin)
+            pushed = outgoing_refs(sys.stdin)
         except ValueError as error:
             parser.error(str(error))
-    failures = [(ref, name, reason) for ref in refs for name, reason in check(root, ref)]
+        for local, remote in pushed:
+            failures += [(local, name, reason) for name, reason in check(root, local)]
+            failures += check_history(root, outgoing_revisions(root, local, remote))
+    else:
+        ref = None if args.working_tree else args.ref or "HEAD"
+        failures = [(ref, name, reason) for name, reason in check(root, ref)]
     for ref, name, reason in failures:
         print(f"BLOCKED [{ref or 'working tree'}]: {name}: {reason}", file=sys.stderr)
     if failures:

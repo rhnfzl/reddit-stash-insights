@@ -26,6 +26,9 @@ jobs:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The privacy check reads every commit in the pull request, not only the merged tree.
+          fetch-depth: 0
 
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
@@ -37,12 +40,18 @@ jobs:
           allow-prereleases: true
 
       - name: Install core dependencies
-        run: uv pip install --system -e ".[dev]"
+        # The llama-cpp CPU wheel lets the chat tests compile the real response grammars.
+        run: >-
+          uv pip install --system --only-binary llama-cpp-python
+          --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -e ".[dev,chat]"
 
       - name: Check evaluation privacy
         run: |
           python scripts/check_eval_privacy.py --self-check
           python scripts/check_eval_privacy.py
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python scripts/check_eval_privacy.py --history origin/main..HEAD
+          fi
 
       - name: Lint
         run: ruff check src/ tests/
@@ -56,7 +65,7 @@ jobs:
 
       - name: Run chat tests
         run: |
-          python -m unittest tests.test_chat_providers tests.test_chat_engine tests.test_cli_chat -v
+          RSI_REQUIRE_LLAMA_GRAMMAR=1 python -m unittest tests.test_chat_providers tests.test_chat_engine tests.test_cli_chat -v
 
   search-tests:
     name: Search (py${{ matrix.python-version }})

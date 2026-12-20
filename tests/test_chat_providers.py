@@ -72,17 +72,25 @@ class TestLLMProviderProtocol(unittest.TestCase):
 
 class TestNativeDraftGrammar(unittest.TestCase):
     def test_claim_grammar_copies_evidence_before_forming_claim_text(self):
+        from rsi.chat.schemas import CLARITY_SCHEMA, DRAFT_SCHEMA, VERIFICATION_SCHEMA
+
         try:
             from llama_cpp import LlamaGrammar
         except ImportError:
+            if os.environ.get("RSI_REQUIRE_LLAMA_GRAMMAR"):
+                raise
             self.skipTest("Optional llama-cpp-python is not installed")
-        from rsi.chat.schemas import DRAFT_SCHEMA
 
-        grammar = LlamaGrammar.from_json_schema(json.dumps(DRAFT_SCHEMA), verbose=False)
+        grammars = {name: LlamaGrammar.from_json_schema(json.dumps(schema), verbose=False)._grammar
+                    for name, schema in (("clarity", CLARITY_SCHEMA), ("draft", DRAFT_SCHEMA),
+                                         ("verification", VERIFICATION_SCHEMA))}
         self.assertIn(
             'claims-item ::= "{" space claims-item-evidence-kv "," space claims-item-text-kv "}" space',
-            grammar._grammar,
+            grammars["draft"],
         )
+        for name, grammar in grammars.items():
+            with self.subTest(schema=name):
+                self.assertIn("root ::=", grammar)
 
 
 class TestStructuredOutput(unittest.TestCase):

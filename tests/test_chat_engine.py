@@ -131,6 +131,47 @@ class TestPrompt(unittest.TestCase):
         self.assertIn('Say \\"secret\\".', messages[-1].content)
 
 
+class TestPromptExamples(unittest.TestCase):
+    def test_prompt_examples_match_their_response_schemas(self):
+        from rsi.chat.schemas import CLARITY_SCHEMA, DRAFT_SCHEMA, VERIFICATION_SCHEMA, validate_response
+
+        decoder = json.JSONDecoder()
+        for prompt, schema, count in ((SYSTEM_PROMPT, DRAFT_SCHEMA, 3), (CLARITY_PROMPT, CLARITY_SCHEMA, 4),
+                                      (VERIFY_PROMPT, VERIFICATION_SCHEMA, 1)):
+            examples, start = [], prompt.find("{")
+            while start != -1:
+                value, end = decoder.raw_decode(prompt, start)
+                examples.append(json.dumps(value))
+                start = prompt.find("{", end)
+            self.assertEqual(len(examples), count)
+            for example in examples:
+                with self.subTest(example=example):
+                    self.assertEqual(validate_response(example, schema), example)
+
+
+class TestDraftReader(unittest.TestCase):
+    def test_clarify_without_question_text_asks_the_fixed_question(self):
+        from rsi.chat.support import read_draft
+
+        for question in (None, "", "  "):
+            with self.subTest(question=question):
+                raw = json.dumps({"status": "clarify", "claims": [], "question": question})
+                self.assertEqual(read_draft(raw, []), ("clarify", [], CLARIFICATION_QUESTION, 0))
+
+    def test_quote_with_a_raw_newline_matches_the_stored_passage(self):
+        from rsi.chat.schemas import DRAFT_SCHEMA, validate_response
+        from rsi.chat.support import read_draft
+
+        passage = "Set max_workers to 4.\nRestart the service."
+        raw = ('{"status":"answered","claims":[{"evidence":[{"source":1,"quote":"' + passage
+               + '"}],"text":"Set max_workers to 4 and restart."}],"question":null}')
+        self.assertIn("\n", raw)
+        self.assertEqual(validate_response(raw, DRAFT_SCHEMA), raw)
+        status, claims, _, discarded = read_draft(raw, [{"text": passage}])
+        self.assertEqual((status, discarded), ("answered", 0))
+        self.assertEqual(claims[0]["evidence"][0]["quote"], passage)
+
+
 class TestChatHistory(unittest.TestCase):
     """Tests for ChatHistory conversation manager."""
 
@@ -569,7 +610,7 @@ class TestDirectEngine(unittest.TestCase):
                 self.assertEqual(llm.generate.call_count, 2)
 
     def test_draft_clarification_retains_question_format_guards(self) -> None:
-        for question in (None, "", "x" * 401, "Visit https://example.test", "Which source [3]?"):
+        for question in ("x" * 401, "Visit https://example.test", "Which source [3]?"):
             with self.subTest(question=question):
                 engine, _, _ = self._make_engine(llm_response=json.dumps({
                     "status": "clarify", "question": question,

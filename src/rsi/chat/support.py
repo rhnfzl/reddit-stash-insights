@@ -34,7 +34,8 @@ def _invalid_constant(value: str) -> None:
 
 
 def read_json(raw: str) -> dict[str, Any]:
-    value = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+    # strict=False: grammar decoders allow raw newlines in strings, and quotes must match the stored text.
+    value = json.loads(raw, strict=False, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
     if not isinstance(value, dict):
         raise ValueError("response must be a JSON object")
     return value
@@ -46,7 +47,9 @@ def _urls(text: str) -> set[str]:
 
 
 def _clarification_question(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > 400:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return CLARIFICATION_QUESTION  # the schema allows null, and the model's text is never shown
+    if not isinstance(value, str) or len(value) > 400:
         raise ValueError("invalid clarification")
     if re.search(r"https?://|www\.|\[\s*\d+\s*\]", value, re.IGNORECASE):
         raise ValueError("clarification must not add a link or source citation")
@@ -140,6 +143,11 @@ def plain_markdown(text: str) -> str:
     text = "".join(f"\\u{ord(char):04x}" if (ord(char) < 32 and char not in "\n\t") or ord(char) == 127
                    else char for char in text)
     return re.sub(r"([\\`*_\[\]<>!~])", r"\\\1", text)
+
+
+def terminal_text(markdown: str) -> str:
+    """Undo plain_markdown's escapes for a plain terminal; its control-character codes stay."""
+    return re.sub(r"\\([\\`*_\[\]<>!~])", r"\1", markdown)
 
 
 def render_claims(claims: list[dict]) -> str:

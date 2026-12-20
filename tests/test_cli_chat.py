@@ -87,6 +87,27 @@ class TestChatCommandSingleTurn(unittest.TestCase):
         self.assertNotIn("\x1b", result.output)
 
     @patch("rsi.cli._build_chat_engine")
+    def test_terminal_output_shows_exact_quotes_without_markdown_escapes(self, build):
+        from rsi.chat.support import render_claims
+        from rsi.cli import app
+
+        quote = "max_workers: 4 *always* [docs]"
+        answer = render_claims([{"text": "Set max_workers to 4 [docs].", "evidence": [{"source": 1, "quote": quote}]}])
+        engine = MagicMock()
+        engine.chat.return_value = ChatResponse(answer, [{"text": quote, "supporting_quotes": [quote],
+                                                          "file_path": "saved.md"}])
+        engine.last_response = engine.chat.return_value
+        engine.chat_stream.side_effect = lambda *args, **kwargs: (iter([answer]), engine.chat.return_value.sources)
+        build.return_value = engine
+        for args in (["chat", "q", "--no-stream"], ["chat", "q"]):
+            with self.subTest(args=args):
+                result = CliRunner().invoke(app, args)
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertIn("Set max_workers to 4 [docs]. [1]", result.output)
+                self.assertIn(f"Evidence: {quote}", result.output)
+                self.assertNotIn("\\", result.output)
+
+    @patch("rsi.cli._build_chat_engine")
     def test_single_turn_prints_answer_and_sources(self, mock_build):
         from rsi.cli import app
 
