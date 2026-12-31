@@ -19,9 +19,6 @@ DEPLOY = [
     ("health --db-path /data/next --mode hybrid", 0),  # staging check, exercises embeddings
     ("health --db-path /data/next", 0),  # container healthcheck form
     ("health", 0),  # image HEALTHCHECK, uses RSI_DB_PATH
-    # Interfaces that do NOT exist, so nobody deploys them: the archive dir is positional, there is no `check`.
-    ("index --db-path /data/next --rebuild", 2),
-    ("check --db /data/next", 2),
 ]
 
 

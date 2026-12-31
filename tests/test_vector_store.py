@@ -43,197 +43,26 @@ class TestVectorStore(unittest.TestCase):
                     with self.subTest(value=value, mode=mode):
                         self.assertEqual([row["subreddit"] for row in search()], [value])
 
-    def test_create_and_query_table(self):
+    def test_ranked_search_across_modes(self):
         from rsi.indexer.vector_store import VectorStore
 
         with tempfile.TemporaryDirectory() as tmpdir:
             store = VectorStore(db_path=Path(tmpdir) / "test.lance")
-            records = [
-                {
-                    "id": "abc",
-                    "subreddit": "Python",
-                    "text": "Python async programming tutorial",
-                    "vector": [0.1] * 1024,
-                    "score": 10,
-                    "timestamp": "2024-01-01",
-                    "file_path": "Python/POST_abc.md",
-                    "content_type": "post",
-                },
-                {
-                    "id": "def",
-                    "subreddit": "rust",
-                    "text": "Rust ownership and borrowing explained",
-                    "vector": [0.2] * 1024,
-                    "score": 25,
-                    "timestamp": "2024-02-01",
-                    "file_path": "rust/POST_def.md",
-                    "content_type": "post",
-                },
-            ]
-            store.add_records(records)
+            store.add_records([
+                {"id": "a", "content_type": "post", "subreddit": "rust",
+                 "text": "Rust ownership explained", "vector": [0.0, 1.0]},
+                {"id": "b", "content_type": "post", "subreddit": "Python",
+                 "text": "Python async programming tutorial", "vector": [1.0, 0.0]},
+            ])
+            store.create_fts_index()
             self.assertEqual(store.count(), 2)
-
-    def test_search_returns_results(self):
-        from rsi.indexer.vector_store import VectorStore
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            store = VectorStore(db_path=Path(tmpdir) / "test.lance")
-            records = [
-                {
-                    "id": "abc",
-                    "subreddit": "Python",
-                    "text": "Python async programming tutorial",
-                    "vector": [0.1] * 1024,
-                    "score": 10,
-                    "timestamp": "2024-01-01",
-                    "file_path": "Python/POST_abc.md",
-                    "content_type": "post",
-                },
-            ]
-            store.add_records(records)
-            results = store.vector_search([0.1] * 1024, limit=1)
-            self.assertEqual(len(results), 1)
-            self.assertEqual(results[0]["id"], "abc")
-
-    def test_fts_search(self):
-        from rsi.indexer.vector_store import VectorStore
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            store = VectorStore(db_path=Path(tmpdir) / "test.lance")
-            records = [
-                {
-                    "id": "abc",
-                    "subreddit": "Python",
-                    "text": "Python async programming tutorial",
-                    "vector": [0.1] * 1024,
-                    "score": 10,
-                    "timestamp": "2024-01-01",
-                    "file_path": "Python/POST_abc.md",
-                    "content_type": "post",
-                },
-                {
-                    "id": "def",
-                    "subreddit": "rust",
-                    "text": "Rust ownership explained",
-                    "vector": [0.2] * 1024,
-                    "score": 25,
-                    "timestamp": "2024-02-01",
-                    "file_path": "rust/POST_def.md",
-                    "content_type": "post",
-                },
-            ]
-            store.add_records(records)
-            store.create_fts_index()
-            results = store.fts_search("Python async", limit=5)
-            self.assertGreater(len(results), 0)
-            self.assertEqual(results[0]["id"], "abc")
-
-    def test_subreddit_filter(self):
-        from rsi.indexer.vector_store import VectorStore
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            store = VectorStore(db_path=Path(tmpdir) / "test.lance")
-            records = [
-                {
-                    "id": "abc",
-                    "subreddit": "Python",
-                    "text": "Python tutorial",
-                    "vector": [0.1] * 1024,
-                    "score": 10,
-                    "timestamp": "2024-01-01",
-                    "file_path": "Python/POST_abc.md",
-                    "content_type": "post",
-                },
-                {
-                    "id": "def",
-                    "subreddit": "rust",
-                    "text": "Rust tutorial",
-                    "vector": [0.1] * 1024,
-                    "score": 25,
-                    "timestamp": "2024-02-01",
-                    "file_path": "rust/POST_def.md",
-                    "content_type": "post",
-                },
-            ]
-            store.add_records(records)
-            results = store.vector_search([0.1] * 1024, limit=10, subreddit="Python")
-            self.assertEqual(len(results), 1)
-            self.assertEqual(results[0]["subreddit"], "Python")
-
-    def test_hybrid_search(self):
-        from rsi.indexer.vector_store import VectorStore
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            store = VectorStore(db_path=Path(tmpdir) / "test.lance")
-            records = [
-                {
-                    "id": "abc",
-                    "subreddit": "Python",
-                    "text": "Python async programming tutorial",
-                    "vector": [0.1] * 1024,
-                    "score": 10,
-                    "timestamp": "2024-01-01",
-                    "file_path": "Python/POST_abc.md",
-                    "content_type": "post",
-                },
-                {
-                    "id": "def",
-                    "subreddit": "rust",
-                    "text": "Rust ownership and borrowing explained",
-                    "vector": [0.9] * 1024,
-                    "score": 25,
-                    "timestamp": "2024-02-01",
-                    "file_path": "rust/POST_def.md",
-                    "content_type": "post",
-                },
-            ]
-            store.add_records(records)
-            store.create_fts_index()
-            results = store.hybrid_search(
-                query="Python programming",
-                query_vector=[0.1] * 1024,
-                limit=5,
-            )
-            self.assertGreater(len(results), 0)
-            self.assertEqual(results[0]["id"], "abc")
-
-    def test_hybrid_search_with_subreddit_filter(self):
-        from rsi.indexer.vector_store import VectorStore
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            store = VectorStore(db_path=Path(tmpdir) / "test.lance")
-            records = [
-                {
-                    "id": "abc",
-                    "subreddit": "Python",
-                    "text": "Python async programming tutorial",
-                    "vector": [0.1] * 1024,
-                    "score": 10,
-                    "timestamp": "2024-01-01",
-                    "file_path": "Python/POST_abc.md",
-                    "content_type": "post",
-                },
-                {
-                    "id": "def",
-                    "subreddit": "rust",
-                    "text": "Rust ownership and borrowing explained",
-                    "vector": [0.9] * 1024,
-                    "score": 25,
-                    "timestamp": "2024-02-01",
-                    "file_path": "rust/POST_def.md",
-                    "content_type": "post",
-                },
-            ]
-            store.add_records(records)
-            store.create_fts_index()
-            results = store.hybrid_search(
-                query="programming",
-                query_vector=[0.1] * 1024,
-                limit=5,
-                subreddit="Python",
-            )
-            self.assertEqual(len(results), 1)
-            self.assertEqual(results[0]["subreddit"], "Python")
+            for mode, search in [
+                ("semantic", lambda: store.vector_search([1.0, 0.0], limit=1)),
+                ("keyword", lambda: store.fts_search("Python", limit=1)),
+                ("hybrid", lambda: store.hybrid_search("Python", [1.0, 0.0], limit=1)),
+            ]:
+                with self.subTest(mode=mode):
+                    self.assertEqual([row["id"] for row in search()], ["b"])
 
     def test_empty_store_returns_empty(self):
         from rsi.indexer.vector_store import VectorStore
