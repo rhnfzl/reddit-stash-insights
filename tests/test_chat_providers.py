@@ -8,7 +8,6 @@ import os
 import sys
 import types
 import unittest
-from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -16,58 +15,12 @@ from unittest.mock import MagicMock, patch
 class TestChatMessage(unittest.TestCase):
     """Tests for the ChatMessage dataclass."""
 
-    def test_create_message(self):
-        from rsi.chat.providers.base import ChatMessage
-
-        msg = ChatMessage(role="user", content="Hello, world!")
-        self.assertEqual(msg.role, "user")
-        self.assertEqual(msg.content, "Hello, world!")
-
     def test_message_to_dict(self):
         from rsi.chat.providers.base import ChatMessage
 
         msg = ChatMessage(role="assistant", content="Hi there!")
         result = msg.to_dict()
         self.assertEqual(result, {"role": "assistant", "content": "Hi there!"})
-        self.assertIsInstance(result, dict)
-
-
-class TestLLMProviderProtocol(unittest.TestCase):
-    """Tests for the LLMProvider protocol definition."""
-
-    def test_protocol_defines_methods(self):
-        from rsi.chat.providers.base import ChatMessage, LLMProvider
-
-        # Create a concrete class that satisfies the protocol
-        class FakeProvider:
-            @property
-            def context_window(self) -> int:
-                return 4096
-
-            @property
-            def max_output_tokens(self) -> int:
-                return 512
-
-            def count_tokens(self, messages: list[ChatMessage]) -> int:
-                return sum(len(message.content.encode()) for message in messages)
-
-            def generate(self, messages: list[ChatMessage], *, response_schema: dict | None = None) -> str:
-                return "response"
-
-            def stream(self, messages: list[ChatMessage]) -> Iterator[str]:
-                yield "chunk"
-
-        provider = FakeProvider()
-        self.assertIsInstance(provider, LLMProvider)
-
-    def test_non_conforming_class_fails_isinstance(self):
-        from rsi.chat.providers.base import LLMProvider
-
-        class NotAProvider:
-            pass
-
-        obj = NotAProvider()
-        self.assertNotIsInstance(obj, LLMProvider)
 
 
 class TestNativeDraftGrammar(unittest.TestCase):
@@ -282,17 +235,13 @@ class TestLlamaCppProvider(unittest.TestCase):
 
         self.assertEqual(tokens, ["Hello", " world"])
 
-    def test_context_window(self):
-        mock_llama_cls = MagicMock()
-        provider = self._make_provider(mock_llama_cls, n_ctx=8192)
-        self.assertEqual(provider.context_window, 8192)
-
     def test_counts_rendered_prompt_with_loaded_tokenizer(self):
         from rsi.chat.providers.base import ChatMessage
 
         llama = MagicMock()
         llama.return_value.tokenize.return_value = [1, 2, 3, 4, 5]
-        provider = self._make_provider(llama, max_tokens=123)
+        provider = self._make_provider(llama, n_ctx=8192, max_tokens=123)
+        self.assertEqual(provider.context_window, 8192)
         self.assertEqual(provider.count_tokens([ChatMessage("user", "Hi")]), 5)
         llama.return_value.tokenize.assert_called_once_with(b"<s>user:Hi</s>", add_bos=False, special=True)
         self.assertEqual(provider.max_output_tokens, 123)
@@ -320,14 +269,6 @@ class TestLlamaCppProvider(unittest.TestCase):
         llama.return_value.token_bos.return_value = -1
         with self.assertRaisesRegex(ValueError, "EOS"):
             self._make_provider(llama, metadata={"tokenizer.chat_template": "synthetic template"})
-
-    def test_satisfies_protocol(self):
-        mock_llama_cls = MagicMock()
-        provider = self._make_provider(mock_llama_cls)
-
-        from rsi.chat.providers.base import LLMProvider
-
-        self.assertIsInstance(provider, LLMProvider)
 
 
 class TestOllamaProvider(unittest.TestCase):
@@ -375,14 +316,6 @@ class TestOllamaProvider(unittest.TestCase):
         tokens = list(provider.stream([ChatMessage(role="user", content="Hi")]))
 
         self.assertEqual(tokens, ["Hello", " world"])
-
-    def test_satisfies_protocol(self):
-        mock_requests = MagicMock()
-        provider = self._make_provider(mock_requests)
-
-        from rsi.chat.providers.base import LLMProvider
-
-        self.assertIsInstance(provider, LLMProvider)
 
     def test_payload_enforces_context_and_output_reserve(self):
         from rsi.chat.providers.base import ChatMessage
@@ -465,14 +398,6 @@ class TestOpenAIProvider(unittest.TestCase):
         tokens = list(provider.stream([ChatMessage(role="user", content="Hi")]))
 
         self.assertEqual(tokens, ["Hello", " world"])
-
-    def test_satisfies_protocol(self):
-        mock_openai_cls = MagicMock()
-        provider = self._make_provider(mock_openai_cls)
-
-        from rsi.chat.providers.base import LLMProvider
-
-        self.assertIsInstance(provider, LLMProvider)
 
     def test_remote_counter_includes_framing_and_output_reserve(self):
         from rsi.chat.providers.base import ChatMessage

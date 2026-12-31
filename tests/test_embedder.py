@@ -10,36 +10,21 @@ import os
 SKIP_SLOW = os.environ.get("RSI_SKIP_SLOW_TESTS", "0") == "1"
 
 
+@unittest.skipIf(SKIP_SLOW, "Skipping slow model download test")
 class TestEmbedder(unittest.TestCase):
-    def setUp(self):
+    def test_embed_returns_dense_and_sparse(self):
         from rsi.indexer.embedder import DEFAULT_MODEL, Embedder
 
-        self.embedder = Embedder(os.environ.get("RSI_EMBEDDING_MODEL", DEFAULT_MODEL))
-
-    @unittest.skipIf(SKIP_SLOW, "Skipping slow model download test")
-    def test_embed_returns_dense_and_sparse(self):
-        result = self.embedder.embed(["Hello world"])
-        self.assertIn("dense", result)
-        self.assertIn("sparse", result)
-        self.assertEqual(len(result["dense"]), 1)
-        self.assertEqual(len(result["dense"][0]), 1024)  # BGE-M3 dimensions
-
-    @unittest.skipIf(SKIP_SLOW, "Skipping slow model download test")
-    def test_embed_batch(self):
+        embedder = Embedder(os.environ.get("RSI_EMBEDDING_MODEL", DEFAULT_MODEL))
         texts = ["First text", "Second text", "Third text"]
-        result = self.embedder.embed(texts)
-        self.assertEqual(len(result["dense"]), 3)
-        self.assertEqual(len(result["sparse"]), 3)
+        batch = embedder.embed(texts)
+        self.assertEqual([len(vector) for vector in batch["dense"]], [1024] * len(texts))
+        self.assertEqual(len(batch["sparse"]), len(texts))
+        self.assertTrue(all(batch["sparse"]))
 
-    @unittest.skipIf(SKIP_SLOW, "Skipping slow model download test")
-    def test_embed_query(self):
-        result = self.embedder.embed_query("search query")
-        self.assertIn("dense", result)
-        self.assertEqual(len(result["dense"]), 1024)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        query = embedder.embed_query("search query")
+        self.assertEqual(len(query["dense"]), 1024)
+        self.assertTrue(query["sparse"])
 
 
 class TestTokenizerAdapter(unittest.TestCase):

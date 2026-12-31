@@ -179,6 +179,7 @@ class TestChatHistory(unittest.TestCase):
         h = ChatHistory()
         self.assertEqual(len(h), 0)
         self.assertEqual(h.to_messages(), [])
+        self.assertEqual(h.last_sources(), [])
 
     def test_add_turn(self) -> None:
         h = ChatHistory()
@@ -212,10 +213,6 @@ class TestChatHistory(unittest.TestCase):
         h.add_turn(query="q2", response="r2", sources=[{"id": "b"}])
         self.assertEqual(h.last_sources(), [{"id": "b"}])
 
-    def test_last_sources_empty(self) -> None:
-        h = ChatHistory()
-        self.assertEqual(h.last_sources(), [])
-
     def test_save_and_load(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "history.json"
@@ -231,15 +228,6 @@ class TestChatHistory(unittest.TestCase):
             self.assertEqual(msgs[1].content, "r1")
             self.assertEqual(msgs[2].content, "q2")
             self.assertEqual(msgs[3].content, "r2")
-
-
-class TestChatResponse(unittest.TestCase):
-    """Tests for ChatResponse dataclass."""
-
-    def test_create_response(self) -> None:
-        resp = ChatResponse(answer="hello", sources=[{"id": "1"}])
-        self.assertEqual(resp.answer, "hello")
-        self.assertEqual(resp.sources, [{"id": "1"}])
 
 
 class TestDirectEngine(unittest.TestCase):
@@ -279,8 +267,10 @@ class TestDirectEngine(unittest.TestCase):
         return engine, mock_search, mock_llm
 
     def test_chat_returns_response(self) -> None:
-        engine, _, llm = self._make_engine()
-        resp = engine.chat("What is Python?")
+        engine, search, llm = self._make_engine()
+        resp = engine.chat("What is Python?", limit=3)
+        search.search.assert_called_once()
+        self.assertEqual(search.search.call_args.kwargs["limit"], 3)
         self.assertIsInstance(resp, ChatResponse)
         self.assertEqual(resp.answer, "Python is great. [1]")
         self.assertEqual(resp.status, "answered")
@@ -333,13 +323,6 @@ class TestDirectEngine(unittest.TestCase):
                         self.assertNotIn("Python is great", response.answer)
                         self.assertNotIn("supporting_quotes", response.sources[0])
                     self.assertEqual(len(engine.history), 1)
-
-    def test_chat_calls_search(self) -> None:
-        engine, mock_search, _ = self._make_engine()
-        engine.chat("query", limit=3)
-        mock_search.search.assert_called_once()
-        call_kwargs = mock_search.search.call_args
-        self.assertEqual(call_kwargs.kwargs.get("limit") or call_kwargs[1].get("limit"), 3)
 
     def test_chat_passes_messages_to_llm(self) -> None:
         engine, _, mock_llm = self._make_engine()
