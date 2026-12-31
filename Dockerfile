@@ -1,6 +1,7 @@
 # Remote MCP server and indexer using an OpenAI-compatible embeddings API.
 # No torch and no local model: embeddings come from RSI_EMBEDDING_BASE_URL / OPENAI_BASE_URL.
 ARG PYTHON_VERSION=3.12
+FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
 FROM python:${PYTHON_VERSION}-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -18,16 +19,17 @@ RUN useradd --uid 1000 --create-home --home-dir /home/rsi rsi
 
 WORKDIR /app
 
-# Dependency layer: only invalidated by pyproject.toml (the weekly scheduled build skips the cache).
-COPY pyproject.toml README.md LICENSE ./
-RUN mkdir -p src/rsi && echo '__version__ = "0.0.0"' > src/rsi/__init__.py \
-    && pip install ".[index,embed-openai,mcp,chat-openai]" \
-    && pip uninstall -y reddit-stash-insights \
+# Install dependencies without building a placeholder package. README edits reuse this layer.
+COPY pyproject.toml ./
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv pip install --system --no-cache -r pyproject.toml --extra index --extra embed-openai --extra mcp --extra chat-openai \
     && python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
     && chmod -R a+rX /opt/tiktoken
 
+COPY README.md LICENSE ./
 COPY src ./src
-RUN pip install --no-deps . && rm -rf /app/src \
+RUN --mount=from=uv,source=/uv,target=/bin/uv \
+    uv pip install --system --no-cache --no-deps . && uv pip check --system && rm -rf /app/src \
     && mkdir -p /data && chown 1000:1000 /data
 
 USER 1000
