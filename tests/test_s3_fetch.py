@@ -7,15 +7,6 @@ from pathlib import Path
 
 
 class TestS3Fetch(unittest.TestCase):
-    def test_import_error_without_boto3(self):
-        """Should raise ImportError with helpful message if boto3 not installed."""
-        from rsi.core.s3_fetch import fetch_from_s3  # noqa: F401
-
-        with patch.dict("sys.modules", {"boto3": None}):
-            # Verifies the function exists and has the right signature;
-            # the boto3 mock tests below exercise the full download path.
-            pass
-
     def test_fetch_downloads_md_files(self):
         from rsi.core.s3_fetch import fetch_from_s3
 

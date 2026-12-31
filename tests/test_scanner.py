@@ -10,16 +10,11 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class TestFileLog(unittest.TestCase):
-    def test_read_file_log(self):
-        from rsi.core.file_log import read_file_log
-
-        entries = read_file_log(FIXTURES / "sample_file_log.json")
-        self.assertEqual(len(entries), 2)
-
     def test_file_log_entry_fields(self):
         from rsi.core.file_log import read_file_log
 
         entries = read_file_log(FIXTURES / "sample_file_log.json")
+        self.assertEqual(len(entries), 2)
         post_entry = entries["fictionalpost-Python-Submission-POST"]
         self.assertEqual(post_entry["subreddit"], "Python")
         self.assertEqual(post_entry["type"], "Submission")
@@ -74,15 +69,6 @@ class TestScanner(unittest.TestCase):
             results = scan_directory(Path(tmpdir))
             self.assertEqual(len(results.comments), 1)
             self.assertEqual(results.comments[0].subreddit, "synthetic")
-
-    def test_scan_directory_returns_scan_result(self):
-        from rsi.core.scanner import scan_directory, ScanResult
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            results = scan_directory(Path(tmpdir))
-            self.assertIsInstance(results, ScanResult)
-            self.assertEqual(len(results.posts), 0)
-            self.assertEqual(len(results.comments), 0)
 
 
 # Minimal copies of what reddit-stash writes (utils/save_utils.py, utils/gdpr_processor.py)

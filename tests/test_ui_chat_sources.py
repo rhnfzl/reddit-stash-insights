@@ -12,11 +12,15 @@ except ImportError:
 
 @unittest.skipUnless(HAS_UI, "requires ui extra")
 class TestUISources(unittest.TestCase):
-    def test_partial_history_keeps_status_limits_and_literal_quote(self):
+    def setUp(self):
         from rsi.config import Settings
 
-        app = AppTest.from_file(str(Path(__file__).parents[1] / "src/rsi/ui/chat.py"))
-        app.session_state.settings = Settings(db_path=Path("/nonexistent/synthetic-index"))
+        # A cold Streamlit start can exceed three seconds on a busy runner.
+        self.app = AppTest.from_file(str(Path(__file__).parents[1] / "src/rsi/ui/chat.py"), default_timeout=60)
+        self.app.session_state.settings = Settings(db_path=Path("/nonexistent/synthetic-index"))
+
+    def test_partial_history_keeps_status_limits_and_literal_quote(self):
+        app = self.app
         app.session_state.messages = [{"role": "assistant", "content": "Supported part [1]", "status": "partial",
                                        "limitations": ["Missing evidence for the other part."],
                                        "sources": [{"text": "passage", "supporting_quotes": ["[literal](example)"]}]}]
@@ -28,10 +32,7 @@ class TestUISources(unittest.TestCase):
         self.assertIn("[literal](example)", "\n".join(x.value for x in app.text))
 
     def test_saved_answer_shows_evidence_identity_and_offsets(self):
-        from rsi.config import Settings
-
-        app = AppTest.from_file(str(Path(__file__).parents[1] / "src/rsi/ui/chat.py"))
-        app.session_state.settings = Settings(db_path=Path("/nonexistent/synthetic-index"))
+        app = self.app
         app.session_state.messages = [{"role": "assistant", "content": "Answer [1]", "sources": [{
             "text": "evidence", "file_path": "/archive/thread.md", "evidence_id": "comment:answer",
             "chunk_id": "post:thread:4", "source_start": 600, "source_end": 612,
