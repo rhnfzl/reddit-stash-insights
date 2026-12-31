@@ -49,18 +49,19 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test CLI
-        run: docker run --rm "$TEST_TAG" --version
-
-      - name: Smoke test service imports
-        run: docker run --rm --entrypoint python "$TEST_TAG" -c "import rsi.mcp_server, rsi.indexer.search, rsi.chat.providers.openai_provider, uvicorn, lancedb, tiktoken"
-
-      - name: Smoke test fixture index and health check
-        # Builds a tiny index with a stub embedder (no network), then runs the image HEALTHCHECK command on it.
-        # The rows are identical so health and keyword search go through the equal-score cutoff path.
+      - name: Smoke test CLI, service imports and fixture index
         run: |
+          # Each container has its own data volume. All three must pass before publishing.
+          docker run --rm "$TEST_TAG" --version &
+          cli_pid=$!
+          docker run --rm --entrypoint python "$TEST_TAG" -c \
+            "import rsi.mcp_server, rsi.indexer.search, rsi.chat.providers.openai_provider, uvicorn, lancedb, tiktoken" &
+          imports_pid=$!
+
+          # The offline fixture exercises the image health check and equal-score keyword search.
+          status=0
           docker run --rm -i --entrypoint sh -e RSI_DB_PATH=/tmp/idx "$TEST_TAG" \
-            -c 'python - && rsi health && rsi search zebrafish --mode keyword --limit 50' <<'PY'
+            -c 'python - && rsi health && rsi search zebrafish --mode keyword --limit 50' <<'PY' || status=$?
           from pathlib import Path
 
           from rsi.config import Settings
@@ -83,6 +84,9 @@ jobs:
           dim = engine.index_texts(["zebrafish fixture row"] * rows, ids, [{**meta, "file_path": f"{i}.md"} for i in ids])
           write_meta(db, provider="openai", model="text-embedding-3-small", dim=dim, rows=rows, parse_errors=0)
           PY
+          wait "$cli_pid" || { echo "::error::CLI version check failed"; status=1; }
+          wait "$imports_pid" || { echo "::error::Service imports failed"; status=1; }
+          exit "$status"
 
   publish:
     needs: test
